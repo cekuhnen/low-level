@@ -60,8 +60,11 @@ const BURST = 10;
 const LONG_BURST = 2.5;
 const LONG_RATE = 20;
 const LONG_PAUSE = 2.5;
-/** Chance a connecting round of a long burst counts: five times the rounds, similar harm. */
-const LONG_HARM = 0.3;
+/** Chance a connecting round of a long burst counts: far more rounds connect, similar harm. */
+const LONG_HARM = 0.08;
+/** Scatter of the stream, radians: tight, and a little wider on a fast mover. */
+const LONG_SPREAD = 0.0025;
+const LONG_SPREAD_FAST = 0.0015;
 /** How long the gun's sight takes to follow a change of the target's speed, seconds. */
 const AIM_LAG = 1;
 /** The S-60: shells to a clip, seconds between them (about 110 a minute), and their speed. */
@@ -233,7 +236,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       st.owed += LONG_RATE * dt;
       while (st.owed >= 1) {
         st.owed--;
-        fireRound(c, uc, hc, st.aimV, (0.006 + 0.004 * clamp(kt / 100, 0, 1)) * c.skill.spread, LONG_HARM);
+        fireRound(c, uc, hc, st.aimV, (LONG_SPREAD + LONG_SPREAD_FAST * clamp(kt / 100, 0, 1)) * c.skill.spread, LONG_HARM);
       }
     }
   }

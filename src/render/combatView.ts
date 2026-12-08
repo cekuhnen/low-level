@@ -166,11 +166,18 @@ function wreckify(g: THREE.Group, u: Unit) {
 /** Motor glow radius per metre of distance (about a pixel and a half across), and its least. */
 const GLOW_SIZE = 0.0035;
 const GLOW_MIN = 0.3;
-/** The same for the dot on an enemy tracer round. */
-const TRACER_SIZE = 0.0045;
-const TRACER_MAX = 3.5;
 /**
- * Render layer of those dots and the muzzle flashes: the pilot's eye sees it, the zoomed
+ * The same for the glow of an enemy tracer round: a thin streak along its flight, so far-off
+ * fire stays visible without turning into balls. Radius, its limits, and half the length.
+ */
+const TRACER_SIZE = 0.0015;
+const TRACER_MIN = 0.1;
+const TRACER_MAX = 1.2;
+const TRACER_HALF = 6;
+/** A 57 mm shell is one big round, so its tracer is fatter. */
+const SHELL_SIZE = 0.003;
+/**
+ * Render layer of those glows and the muzzle flashes: the pilot's eye sees it, the zoomed
  * target camera does not (rounds passing its lens would fill the screen).
  */
 export const EYE_LAYER = 1;
@@ -350,10 +357,12 @@ export class CombatView {
     this.enemyTracers.begin();
     this.enemyGlow.begin();
     for (const r of c.enemyRounds) {
-      // the burning tracer: a dot that stays visible far off and coming straight at you
-      const dot = this.enemyGlow.next();
-      dot.position.set(r.p[0], r.p[1], r.p[2]);
-      dot.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.2, eye.distanceTo(dot.position) * TRACER_SIZE)));
+      // the burning tracer: still a point of light far off and coming straight at you
+      const streak = this.enemyGlow.next();
+      streak.position.set(r.p[0], r.p[1], r.p[2]);
+      const thick = Math.min(TRACER_MAX, Math.max(TRACER_MIN, eye.distanceTo(streak.position) * TRACER_SIZE));
+      streak.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
+      streak.scale.set(thick, thick, Math.max(thick, TRACER_HALF));
       const m = this.enemyTracers.next();
       m.position.set(r.p[0], r.p[1], r.p[2]);
       m.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
@@ -363,13 +372,13 @@ export class CombatView {
       if (!u.alive || !(c.threats[i]?.stream > 0)) return;
       const flash = this.enemyGlow.next();
       flash.position.set(u.x, u.y + 3.2, u.z);
-      flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.8, eye.distanceTo(flash.position) * TRACER_SIZE)) * (1 + 0.35 * Math.sin(c.time * 70)));
+      flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.6, eye.distanceTo(flash.position) * TRACER_SIZE)) * (1 + 0.35 * Math.sin(c.time * 70)));
     });
     // 57 mm shells: one bright tracer each, and a big flash at the gun as it leaves
     for (const sh of c.shells) {
       const dot = this.enemyGlow.next();
       dot.position.set(sh.p[0], sh.p[1], sh.p[2]);
-      dot.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.3, eye.distanceTo(dot.position) * TRACER_SIZE)));
+      dot.scale.setScalar(Math.min(2.4, Math.max(0.3, eye.distanceTo(dot.position) * SHELL_SIZE)));
     }
     c.units.forEach((u, i) => {
       const since = c.time - (c.threats[i]?.shotAt ?? -99);
@@ -378,7 +387,7 @@ export class CombatView {
       const dx = eye.x - u.x, dz = eye.z - u.z;
       const far = Math.hypot(dx, dz) || 1;
       flash.position.set(u.x + (dx / far) * 4, u.y + 5, u.z + (dz / far) * 4);
-      flash.scale.setScalar(Math.min(9, Math.max(2, eye.distanceTo(flash.position) * TRACER_SIZE * 1.6)) * (1 - since * 3));
+      flash.scale.setScalar(Math.min(9, Math.max(2, eye.distanceTo(flash.position) * SHELL_SIZE * 2.4)) * (1 - since * 3));
     });
     this.enemyTracers.end();
     this.enemyGlow.end();
