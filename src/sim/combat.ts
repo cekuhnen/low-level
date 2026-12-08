@@ -9,14 +9,17 @@
 // Weapons (4 / 5 / 6 / 7 select, Space fires):
 //   Sidewinder  air targets only (none on the ground side of the war).
 //   Rockets     a pair, unguided, along the nose. Good against soft targets and light armour.
+//               Easy flight lays them on a lock within 3 degrees of the nose. Realistic flight
+//               is as in the AH-64: the pylons tilt to set the range, but nothing moves them
+//               sideways, so the pilot turns the nose onto the steering cue (rocketCue).
 //   Hellfire    needs a lock, follows the current lock to impact (re-aim it by locking
 //               something else), arms after 250 m. Kills armour and bunkers, not soft targets.
 //   Cannon      20 rounds per press, held for more. Slaved to the lock (up to 90 degrees off
 //               the nose), otherwise fires along the line of sight. Spreads with range and
 //               with angle off the nose.
 //
-// Countermeasures: F chaff (breaks radar tracking for 10 to 20 s), G flares (IR missiles in
-// flight may take them), 8 radar jammer and 0 IR jammer (on/off; they also make you easier
+// Countermeasures: C chaff (breaks radar tracking for 10 to 20 s), F flares (IR missiles in
+// flight may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; they also make you easier
 // to see). Enemy detection, fire and the Hinds are in enemy.ts; damage in damage.ts.
 //
 // Pure simulation: no three.js, no DOM. Seeded randomness, so tests are repeatable.
@@ -91,6 +94,8 @@ export interface CombatInput {
   flare?: boolean;
   toggleRadarJam?: boolean;
   toggleIrJam?: boolean;
+  /** Realistic flight: rockets get no help left or right. */
+  realisticRockets?: boolean;
 }
 
 export interface Combat {
@@ -172,6 +177,11 @@ const ROCKET_SPEED = 600;
 const ROCKET_LIFE = 3.5;
 /** Hydra 70s are an area weapon, but a pair should land a few metres apart, not tens. */
 const ROCKET_SPREAD = 0.004;
+/** How far the pylons tilt from the airframe (AH-64: 15 degrees down to 4.9 up). */
+const PYLON_UP = 4.9 * DEG;
+const PYLON_DOWN = 15 * DEG;
+/** Realistic: a lock this close to the nose gives the rockets its range. */
+const ROCKET_RANGING_AZ = 30 * DEG;
 /** Unlocked, the guns and rockets are laid on the ground under the crosshair out to this range. */
 const SIGHT_RANGE = 1500;
 const HELLFIRE_SPEED = 420;
@@ -377,6 +387,54 @@ function sightPoint(c: Combat, h: Heli, world: World): Vec3 {
   return add(eye, nose.fwd, SIGHT_RANGE);
 }
 
+/**
+ * Realistic rockets: the pylons only tilt. A lock gives the range and height, but the aim
+ * point stays in the airframe's own pitch plane and sideways drift is left uncorrected.
+ */
+function pylonSolution(c: Combat, h: Heli, world: World): { at: Vec3; v: Vec3 } {
+  const nose = viewAxes(h, 0);
+  const eye = eyePos(h);
+  const v: Vec3 = [h.vx, h.vy, h.vz];
+  const noDrift = add(v, nose.right, -dot(v, nose.right));
+  const t = c.lock !== null ? c.units[c.lock] : null;
+  if (t && t.alive) {
+    const d = sub(unitCentre(t), eye);
+    const a = noseAngles(h, d);
+    if (Math.abs(a.az) < ROCKET_RANGING_AZ && a.el <= PYLON_UP && a.el >= -PYLON_DOWN) {
+      return { at: add(unitCentre(t), nose.right, -dot(d, nose.right)), v: noDrift };
+    }
+  }
+  // no range from a lock: the ground under the crosshair, as in easy flight
+  return { at: sightPoint({ ...c, lock: null }, h, world), v: noDrift };
+}
+
+/** The rocket steering cue for the lock (realistic flight). */
+export interface RocketCue {
+  /** Turn the nose this far to put the rockets on the target, radians, positive right. */
+  steer: number;
+  /** The pylons cannot tilt far enough: pitch the nose up (1) or down (-1); 0 in reach. */
+  pitch: -1 | 0 | 1;
+  /** Fire now and the rockets are on. */
+  onTarget: boolean;
+}
+
+export function rocketCue(c: Combat, h: Heli): RocketCue | null {
+  const u = c.lock !== null ? c.units[c.lock] : null;
+  if (!u || !u.alive) return null;
+  const nose = viewAxes(h, 0);
+  const d = sub(unitCentre(u), eyePos(h));
+  const ahead = dot(d, nose.fwd);
+  const v: Vec3 = [h.vx, h.vy, h.vz];
+  const flight = len(d) / (ROCKET_SPEED + dot(v, nose.fwd));
+  // where the target sits sideways, less where drift will carry the rockets
+  const miss = dot(d, nose.right) - dot(v, nose.right) * flight;
+  // behind the nose: hold the cue hard over to the side to turn
+  const steer = ahead > 0 ? Math.atan2(miss, ahead) : miss < 0 ? -Math.PI / 2 : Math.PI / 2;
+  const el = noseAngles(h, d).el;
+  const pitch = el > PYLON_UP ? 1 : el < -PYLON_DOWN ? -1 : 0;
+  return { steer, pitch, onTarget: ahead > 0 && pitch === 0 && Math.abs(miss) < UNIT_TYPES[u.kind].radius + 2 };
+}
+
 function scatter(rand: () => number, dir: Vec3, ax: Axes, sigma: number): Vec3 {
   return norm(add(add(dir, ax.right, gauss(rand) * sigma), ax.up, gauss(rand) * sigma));
 }
@@ -474,9 +532,9 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       c.lock = c.candidate;
       c.candidate = null;
       c.fireBlocked = true;
-    } else fire(c, h, world, input.look);
+    } else fire(c, h, world, input.look, input.realisticRockets);
   } else if (input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
-    fire(c, h, world, input.look);
+    fire(c, h, world, input.look, input.realisticRockets);
   }
 
   // gun: the burst goes out at the chain gun's rate
@@ -501,7 +559,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   c.blasts = c.blasts.filter((b) => b.age < b.life);
 }
 
-function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1) {
+function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRockets = false) {
   const s = c.stores;
   const eye = eyePos(h);
   const nose = viewAxes(h, 0);
@@ -561,8 +619,9 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1) {
         // a damaged wing station throws its rockets wide
         const wing = c.damage.systems[side < 0 ? SYS.portWing : SYS.stbdWing];
         const p = add(add(eye, nose.right, side * 1.8), nose.up, -2);
-        // the pods are harmonised on the crosshair at the sight range, drop allowed for
-        const dir = scatter(c.rand, aimFrom(p, sightPoint(c, h, world), [h.vx, h.vy, h.vz], ROCKET_SPEED, G * 0.3), nose, wing ? 0.025 : ROCKET_SPREAD);
+        // the pods are harmonised on the aim point, drop allowed for
+        const aim = realisticRockets ? pylonSolution(c, h, world) : { at: sightPoint(c, h, world), v: [h.vx, h.vy, h.vz] as Vec3 };
+        const dir = scatter(c.rand, aimFrom(p, aim.at, aim.v, ROCKET_SPEED, G * 0.3), nose, wing ? 0.025 : ROCKET_SPREAD);
         c.missiles.push({ kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0 });
       }
       c.events.push({ sound: 'rocket', p: eye });

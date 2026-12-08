@@ -45,6 +45,8 @@ export interface Targeting {
   accuracy: 0 | 1 | 2 | 3;
   /** Other enemy units in sight (Easy flight only). */
   marks: TargetMark[];
+  /** Realistic rockets: where to put the nose. x is logical pixels from the crosshair. */
+  rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean } | null;
   lockName: string;
   /** Metres. */
   lockRange: number;
@@ -80,6 +82,8 @@ export interface CockpitState {
   hudView?: boolean;
   /** A night flight: the panel is dark, only the instruments glow. */
   night?: boolean;
+  /** Hover hold autopilot: slowing down, or holding the hover. */
+  hoverHold?: 'braking' | 'hold' | null;
   /** Troop marks for the map page. */
   troops?: MapTroop[];
   /** Fourteen systems in lamp order: 0 OK, 1 damaged, 2 destroyed. */

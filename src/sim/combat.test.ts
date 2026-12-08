@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, type Combat, type CombatInput, type Weapon } from './combat';
+import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
@@ -296,6 +296,59 @@ describe('aiming', () => {
         expect(hit, `${weapon} at ${kt} kt`).toBeGreaterThanOrEqual(8);
       }
     }
+  });
+
+  /** Fire one pair at a locked truck 800 m out and say whether it was hit. */
+  function rocketShot(realisticRockets: boolean, setUp: (h: Heli) => void): boolean {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -800]], 40);
+    c.units[0].hp = 1e6;
+    aimAt(h, c.units[0]);
+    setUp(h);
+    select(c, h, world, 'rockets');
+    c.lock = 0;
+    press(c, h, world, { realisticRockets });
+    run(c, h, world, 3, { realisticRockets });
+    return c.units[0].hp < 1e6;
+  }
+
+  it('easy rockets are pulled onto a lock near the nose, realistic ones are not', () => {
+    const off = (h: Heli) => { h.heading += 0.044; }; // 2.5 degrees: about 35 m at 800 m
+    expect(rocketShot(false, off)).toBe(true);
+    expect(rocketShot(true, off)).toBe(false);
+  });
+
+  it('realistic pylons still set the range for a lock', () => {
+    const low = (h: Heli) => { h.pitch += 0.04; }; // nose well above the target
+    expect(rocketShot(true, low)).toBe(true);
+  });
+
+  it('realistic rockets drift with the helicopter, and the cue allows for it', () => {
+    const drift = (h: Heli) => { h.vx = 15; };
+    expect(rocketShot(false, drift)).toBe(true);
+    expect(rocketShot(true, drift)).toBe(false);
+    let steer = 0;
+    expect(rocketShot(true, (h) => {
+      drift(h);
+      const { c } = setup(flatWorld(), [['truck', 0, -800]]);
+      c.lock = 0;
+      steer = rocketCue(c, h)!.steer;
+      h.heading += steer;
+    })).toBe(true);
+    expect(steer).toBeLessThan(0); // drifting right, so aim left
+  });
+
+  it('the cue says which way to turn and when the shot is on', () => {
+    const { c, h } = setup(flatWorld(), [['truck', 0, -800]], 40);
+    expect(rocketCue(c, h)).toBeNull();
+    c.lock = 0;
+    aimAt(h, c.units[0]);
+    expect(rocketCue(c, h)).toMatchObject({ pitch: 0, onTarget: true });
+    h.heading += 0.1;
+    expect(rocketCue(c, h)!.steer).toBeCloseTo(-0.1, 2);
+    expect(rocketCue(c, h)!.onTarget).toBe(false);
+    h.pitch += 0.4;
+    expect(rocketCue(c, h)!.pitch).toBe(-1);
   });
 
   it('a Hellfire flies a lofted arc and still hits, near or far, from either rail', () => {

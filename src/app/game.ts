@@ -6,7 +6,7 @@ import type { AppContext } from './app';
 import { WorldView } from '../render/world';
 import { baseAt, type World } from '../sim/terrain';
 import {
-  createCombat, eyePos, noseAngles, rangeTo, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
+  createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
 import { THREATS, UNIT_TYPES } from '../sim/units';
 import { MFD_SCREEN } from '../ui/cockpitLayout';
@@ -19,6 +19,7 @@ import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
 import { SKILL } from '../sim/enemy';
+import { groundKt, hoverControls, startHover, type HoverHold } from '../sim/autopilot';
 import { createDamage } from '../sim/damage';
 import {
   answerChallenge, challengeDue, createClearance, forgetDistant, rearm, reinforce, repair, REARM_MINUTES, REPAIR_MINUTES,
@@ -36,7 +37,7 @@ const COLLECTIVE_SLOW = 0.06;
 const COLLECTIVE_FAST = 0.25;
 const COLLECTIVE_TAP = 0.008;
 /** Keys handled as single presses inside the simulation step. */
-const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyG', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
 export interface FlightReport {
@@ -170,6 +171,7 @@ export class Game {
     this.combat.stores = storesFor(this.loadout);
     this.combat.skill = SKILL[this.mission.line];
     this.combat.night = this.night;
+    this.hover = null;
     this.view.combat.setUnits(this.combat.units);
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
@@ -187,7 +189,7 @@ export class Game {
   // ---------------------------------------------------------------- input
 
   private handleKeys() {
-    for (const { code, char } of this.input.takeKeys()) {
+    for (const { code, char, shift } of this.input.takeKeys()) {
       this.sound.start();
       // the challenge takes typed letters, so no other key works while it is open
       if (this.mode === 'challenge') {
@@ -218,7 +220,10 @@ export class Game {
         this.radio(this.settings.sound ? 'SOUND ON' : 'SOUND OFF. V TURNS IT ON');
         continue;
       }
-      if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) this.pendingEdges.push(code);
+      if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {
+        // F and C mean something else with Shift, judged at the moment of the press
+        this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC') ? `Shift+${code}` : code);
+      }
       switch (this.mode) {
         case 'paused':
           if (code === 'KeyP' || code === 'Escape') this.mode = this.pausedFrom;
@@ -255,7 +260,8 @@ export class Game {
           else if (code === 'KeyQ') this.look = -1;
           else if (code === 'KeyE') this.look = 1;
           else if (code === 'KeyR') this.look = 0;
-          else if (code === 'KeyC') {
+          else if (code === 'KeyZ') this.toggleHover();
+          else if (code === 'KeyN') {
             this.crtMode = this.crtMode === 'tads' ? 'map' : this.crtMode === 'map' ? 'msg' : 'tads';
             if (this.crtMode === 'msg') this.unread = false;
           }
@@ -380,10 +386,38 @@ export class Game {
       if (code === 'KeyW') c.collective = Math.max(c.collective, COLLECTIVE_TAP);
       if (code === 'KeyS') c.collective = Math.min(c.collective, -COLLECTIVE_TAP);
     }
+    if (this.hover) {
+      // the pilot takes over by touching the cyclic or the collective
+      const touched = c.stickX !== 0 || c.stickY !== 0 || c.collective !== 0;
+      if (touched || this.heli.onGround || !this.heli.rotorEngaged) {
+        this.hover = null;
+        this.radio(this.heli.onGround ? 'HOVER HOLD OFF' : 'HOVER HOLD OFF. YOU HAVE CONTROL');
+      } else {
+        const was = this.hover.settled;
+        Object.assign(c, hoverControls(this.hover, this.heli, this.settings, STEP));
+        if (!was && this.hover.settled) this.radio('HOVERING. ARROWS OR W S TAKE OVER');
+      }
+    }
     return c;
   }
 
+  /** Z: bring the craft to a stop and hold it there, or hand control back. */
+  private toggleHover() {
+    const h = this.heli;
+    if (this.hover) {
+      this.hover = null;
+      this.radio('HOVER HOLD OFF. YOU HAVE CONTROL');
+    } else if (h.onGround || !h.rotorEngaged || h.crashed) {
+      this.radio('HOVER HOLD NEEDS THE AIRCRAFT IN THE AIR');
+    } else {
+      this.hover = startHover(h);
+      this.radio(groundKt(h) < 3 ? 'HOVER HOLD ON' : 'HOVER HOLD: SLOWING TO A HOVER');
+    }
+  }
+
   private pendingEdges: string[] = [];
+  /** Hover hold autopilot, while engaged (Z). */
+  private hover: HoverHold | null = null;
 
   /**
    * Training: hits do no harm, stores and fuel never run out, and a crash just puts you
@@ -517,13 +551,15 @@ export class Game {
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       select: null,
       look: this.look,
+      realisticRockets: this.settings.realisticFlight,
     };
     for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
     if (flying) {
-      input.chaff = edges.includes('KeyF');
-      input.flare = edges.includes('KeyG');
-      input.toggleRadarJam = edges.includes('Digit8');
-      input.toggleIrJam = edges.includes('Digit0');
+      // F flare, C chaff; with Shift, the jammer against the same kind of seeker (also 0 and 8)
+      input.flare = edges.includes('KeyF');
+      input.chaff = edges.includes('KeyC');
+      input.toggleIrJam = edges.includes('Shift+KeyF') || edges.includes('Digit0');
+      input.toggleRadarJam = edges.includes('Shift+KeyC') || edges.includes('Digit8');
     }
     const hitBefore = this.combat.hitAt;
     const alertBefore = this.combat.alertAt;
@@ -624,6 +660,7 @@ export class Game {
       classicSight: this.settings.classicSight,
       hudView: hud,
       night: this.night,
+      hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
       damage: this.combat.damage.systems,
       threats: threatPicture(this.combat, h),
@@ -703,11 +740,20 @@ export class Game {
       lockBearing,
       accuracy,
       marks,
+      rocketCue: this.settings.realisticFlight && c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
       lockName: locked ? UNIT_TYPES[locked.kind].name : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
       note: c.note,
       noteAge: c.time - c.noteAt,
       destroyedAge: c.time - c.destroyedAt,
     };
+  }
+
+  /** The rocket steering cue, as pixels left or right of the crosshair. */
+  private rocketCuePx(pxPerTan: number): Targeting['rocketCue'] {
+    const cue = rocketCue(this.combat, this.heli);
+    if (!cue) return null;
+    const x = Math.tan(Math.max(-1.2, Math.min(1.2, cue.steer))) * pxPerTan * PIXEL_ASPECT;
+    return { x: Math.max(-60, Math.min(60, x)), pitch: cue.pitch, onTarget: cue.onTarget };
   }
 }

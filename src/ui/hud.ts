@@ -298,14 +298,34 @@ function brackets(g: Gfx, m: TargetMark, color: string) {
 }
 
 /**
+ * The AH-64's rocket steering cue, an I-beam: turn the nose until it sits on the crosshair.
+ * Amber while off, green when a shot would hit.
+ */
+function drawRocketCue(g: Gfx, s: CockpitState, cy: number) {
+  const cue = s.targeting.rocketCue;
+  if (!cue || s.look !== 0) return;
+  const x = W / 2 + cue.x;
+  const color = cue.onTarget ? (s.classicSight ? CLASSIC_WHITE : LOCK) : PROMPT;
+  hudLine(g, x, cy - 12, x, cy + 12, color);
+  hudLine(g, x - 4, cy - 12, x + 4, cy - 12, color);
+  hudLine(g, x - 4, cy + 12, x + 4, cy + 12, color);
+  if (cue.pitch !== 0) hudText(g, cue.pitch > 0 ? 'NOSE UP' : 'NOSE DOWN', W / 2, cy + 15, PROMPT, 'small', 'center');
+}
+
+/**
  * TADS symbols over the outside view, in every view and with or without the HUD:
  * brackets on the locked target, a flashing TARGET prompt on the one under the crosshair,
  * and short notes ("LOCK LOST", "NO HELLFIRES") under the line of sight.
  */
 export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
   const t = s.targeting;
+  if (s.hoverHold && s.look === 0) {
+    const on = s.hoverHold === 'hold' || Math.floor(s.clock * 2) % 2 === 0;
+    if (on) hudText(g, s.hoverHold === 'hold' ? 'HOVER HOLD' : 'HOVER HOLD - SLOWING', W / 2, cy - 22, LOCK, 'small', 'center');
+  }
   if (s.classicSight) {
     drawClassicTargeting(g, s, cy);
+    drawRocketCue(g, s, cy);
     return;
   }
   for (const m of t.marks) {
@@ -322,6 +342,7 @@ export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
     brackets(g, t.prompt, PROMPT);
     if (on) hudText(g, 'TARGET', t.prompt.x, t.prompt.y - Math.max(4, t.prompt.r) / 1.2 - 8, PROMPT, 'small', 'center');
   }
+  drawRocketCue(g, s, cy);
   if (t.noteAge < NOTE_SECONDS && t.note) hudText(g, t.note, W / 2, cy + 30, PROMPT, 'small', 'center');
   if (s.warnings.missile && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'MISSILE', W / 2, cy + 38, PAL.red, 'big', 'center');
 }

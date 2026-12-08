@@ -289,7 +289,7 @@ export class SummaryScreen extends Menu {
     g.text('WESTERN EUROPE', 130, 58, PAL.grey);
     const rows: [string, string, string][] = [
       ['STYLE', STYLE_NAMES[app.roster.style], 'HOW FAR YOU PUT YOUR NECK OUT'],
-      ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND AND TRIM MATTER' : 'THE CRAFT HOLDS ITSELF STEADY'],
+      ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND, TRIM, ROCKET AIM' : 'THE CRAFT HOLDS ITSELF STEADY'],
       ['LANDING', s.realisticLanding ? 'REALISTIC' : 'EASY', s.realisticLanding ? 'LAND GENTLY OR BREAK THE GEAR' : 'FIRM LANDINGS ARE FORGIVEN'],
       ['ENEMY', `${LINE_NAMES[app.roster.line]} UNITS`, app.roster.line === 1 ? 'ELITE CREWS, QUICK TO TRACK YOU' : app.roster.line === 2 ? 'TRAINED CREWS' : 'RESERVISTS, SLOW TO REACT'],
       ['TIME', s.night ? 'NIGHT' : 'DAY', s.night ? 'DARK OUTSIDE; TADS SEES IN INFRARED' : 'GOOD VISIBILITY, FOR THEM TOO'],
