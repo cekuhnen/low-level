@@ -38,11 +38,11 @@ function setup(kinds: [UnitKind, number, number][], altitude: number): { c: Comb
   return { c, h, world };
 }
 
-function enemies(c: Combat, h: Heli, world: World, seconds: number) {
+function enemies(c: Combat, h: Heli, world: World, seconds: number, realistic = false) {
   for (let t = 0; t < seconds; t += DT) {
     c.time += DT;
     c.events = [];
-    stepEnemies(c, h, world, DT);
+    stepEnemies(c, h, world, DT, realistic);
   }
 }
 
@@ -82,6 +82,81 @@ describe('enemy fire', () => {
     expect(c.enemyRounds.length).toBe(0); // still tracking
     enemies(c, h, world, 20);
     expect(c.damage.hits + (c.hitAt > 0 ? 1 : 0)).toBeGreaterThan(0);
+  });
+
+  it('in realistic mode the ZSU fires a long stream and calls it out', () => {
+    const { c, h, world } = setup([['zsu', 0, -1200]], 60);
+    let most = 0;
+    let longest = 0;
+    let run = 0;
+    for (let t = 0; t < 12; t += DT) {
+      enemies(c, h, world, DT, true);
+      run = c.threats[0].stream > 0 ? run + DT : 0;
+      longest = Math.max(longest, run);
+      most = Math.max(most, c.enemyRounds.length);
+    }
+    expect(longest).toBeGreaterThan(2.3);
+    expect(most).toBeGreaterThan(18); // a stream in the air at once, not ten rounds
+    expect(c.aaaCallAt).toBeGreaterThan(0);
+  });
+
+  it('chaff cuts a long burst short', () => {
+    const { c, h, world } = setup([['zsu', 0, -1200]], 60);
+    for (let t = 0; t < 12 && c.threats[0].stream <= 0; t += DT) enemies(c, h, world, DT, true);
+    expect(c.threats[0].stream).toBeGreaterThan(0);
+    stepCombat(c, h, world, { ...idle(), chaff: true, realistic: true }, DT);
+    expect(c.threats[0].stream).toBe(0);
+  });
+
+  it('a long burst does about the harm of the short ones to a sitting target', () => {
+    const harm = (realistic: boolean) => {
+      let hits = 0;
+      for (let k = 0; k < 8; k++) {
+        const { c, h, world } = setup([['zsu', 0, -1200]], 60);
+        c.rand = rng(100 + k);
+        enemies(c, h, world, 20, realistic);
+        hits += c.damage.hits;
+      }
+      return hits;
+    };
+    const short = harm(false);
+    const long = harm(true);
+    console.log('ZSU hits in 8 x 20 s: short', short, 'long', long);
+    expect(long).toBeGreaterThan(short * 0.5);
+    expect(long).toBeLessThan(short * 1.6);
+  });
+
+  it('an S-60 reaches past the other guns, and calls out as it opens up', () => {
+    const { c, h, world } = setup([['s60', 0, -3200]], 150);
+    let bursts = 0;
+    for (let t = 0; t < 25; t += DT) {
+      enemies(c, h, world, DT);
+      bursts += c.events.filter((e) => e.sound === 'explosion').length;
+    }
+    expect(bursts).toBeGreaterThan(8);
+    expect(c.aaaCallAt).toBeGreaterThan(0);
+  });
+
+  it('S-60 flak is deadly to a craft sitting in range', () => {
+    const { c, h, world } = setup([['s60', 0, -1500]], 100);
+    enemies(c, h, world, 30);
+    expect(c.damage.hits).toBeGreaterThan(1);
+  });
+
+  it('S-60 shells burst where you were if you turn away', () => {
+    const { c, h, world } = setup([['s60', 0, -2000]], 100);
+    for (let t = 0; t < 15 && c.shells.length === 0; t += DT) enemies(c, h, world, DT);
+    expect(c.shells.length).toBe(1);
+    c.threats[0].clip = 0;
+    c.threats[0].cool = 99;
+    // dash sideways while the shell is in the air
+    for (let t = 0; t < 3; t += DT) {
+      h.x += 40 * DT;
+      enemies(c, h, world, DT);
+    }
+    expect(c.shells.length).toBe(0);
+    expect(c.damage.hits).toBe(0);
+    expect(c.blasts.some((b) => b.kind === 'flak')).toBe(true);
   });
 
   it('chaff breaks radar tracking', () => {

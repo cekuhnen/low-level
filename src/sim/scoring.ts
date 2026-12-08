@@ -15,7 +15,7 @@ export type Style = 'regular' | 'volunteer' | 'hazardous';
 export const STYLE_NAMES: Record<Style, string> = { regular: 'REGULAR', volunteer: 'VOLUNTEER', hazardous: 'VOLUNTEER HAZARDOUS' };
 
 export const TARGET_VALUE: Record<UnitKind, number> = {
-  tank: 100, bmp: 80, btr: 70, zsu: 120, sa9: 140, truck: 40, infantry: 50, bunker: 90, hind: 300, vulcan: 0,
+  tank: 100, bmp: 80, btr: 70, zsu: 120, s60: 130, sa9: 140, truck: 40, infantry: 50, bunker: 90, hind: 300, vulcan: 0,
 };
 
 /** Points off for each of our own units destroyed. */

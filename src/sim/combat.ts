@@ -14,9 +14,11 @@
 //               sideways, so the pilot turns the nose onto the steering cue (rocketCue).
 //   Hellfire    needs a lock, follows the current lock to impact (re-aim it by locking
 //               something else), arms after 250 m. Kills armour and bunkers, not soft targets.
-//   Cannon      20 rounds per press, held for more. Slaved to the lock (up to 90 degrees off
-//               the nose), otherwise fires along the line of sight. Spreads with range and
-//               with angle off the nose.
+//   Cannon      burst mode: 20 rounds per press. Auto fire: as long as the trigger is held.
+//               Slaved to the lock (up to 90 degrees off the nose), otherwise fires along the
+//               line of sight. Spreads with range and with angle off the nose. When the target
+//               it is firing at dies or the lock drops, it ceases fire rather than swinging
+//               forward and carrying on.
 //
 // Countermeasures: C chaff (breaks radar tracking for 10 to 20 s), F flares (IR missiles in
 // flight may take them), Shift+C radar jammer and Shift+F IR jammer (also 8 and 0; on/off; they also make you easier
@@ -38,12 +40,12 @@ export interface Stores {
   sidewinder: number;
   rockets: number;
   hellfire: number;
-  cannon: number; // bursts of 20
+  cannon: number; // rounds
   chaff: number; // cartridges
   flares: number;
 }
 
-export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, hellfire: 8, cannon: 60, chaff: 30, flares: 30 };
+export const FULL_STORES: Stores = { sidewinder: 2, rockets: 38, hellfire: 8, cannon: 1200, chaff: 30, flares: 30 };
 
 export type { Vec3 };
 
@@ -51,6 +53,16 @@ export interface Round {
   p: Vec3;
   v: Vec3;
   life: number;
+  /** Chance an enemy round that connects counts as a hit; unset means it always does. */
+  harm?: number;
+}
+
+/** A heavy anti-aircraft shell on its way: it bursts where and when its fuze was set. */
+export interface Shell {
+  p: Vec3;
+  v: Vec3;
+  /** Seconds to the burst. */
+  fuse: number;
 }
 
 export interface Missile {
@@ -66,7 +78,7 @@ export interface Missile {
   age?: number;
 }
 
-export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff';
+export type BlastKind = 'spark' | 'dust' | 'rocket' | 'hellfire' | 'kill' | 'smoke' | 'trail' | 'dud' | 'flare' | 'chaff' | 'flash' | 'flak';
 
 export interface Blast {
   kind: BlastKind;
@@ -94,8 +106,10 @@ export interface CombatInput {
   flare?: boolean;
   toggleRadarJam?: boolean;
   toggleIrJam?: boolean;
-  /** Realistic flight: rockets get no help left or right. */
-  realisticRockets?: boolean;
+  /** The cannon fires as long as the trigger is held, not in bursts of 20. */
+  autoFire?: boolean;
+  /** Realistic flight: rockets get no help left or right, and the ZSU-23-4 fires long bursts. */
+  realistic?: boolean;
 }
 
 export interface Combat {
@@ -125,7 +139,9 @@ export interface Combat {
   gunCooldown: number;
   /** Seconds to the next round of the burst. */
   gunTimer: number;
-  /** Space held since it made a lock: don't fire until it is released. */
+  /** The lock the gun was last laid on, or null: losing it means cease fire. */
+  gunTarget: number | null;
+  /** Don't fire a held Space again until released: it made a lock, or the target died. */
   fireBlocked: boolean;
   nextSide: number;
   kills: number;
@@ -139,6 +155,7 @@ export interface Combat {
   // ---- the enemy side
   threats: ThreatState[];
   enemyRounds: Round[];
+  shells: Shell[];
   enemyMissiles: EnemyMissile[];
   damage: Damage;
   radarJam: boolean;
@@ -150,6 +167,8 @@ export interface Combat {
   hitAt: number;
   alert: string;
   alertAt: number;
+  /** Last "TRIPLE A" call. */
+  aaaCallAt: number;
   /** Set when damage brings the craft down: the crash reason. */
   downed: string | null;
 }
@@ -170,7 +189,7 @@ const VIEW_V = 26 * DEG;
 const ROUND_SPEED = 805;
 const ROUND_LIFE = 2.6;
 const ROUNDS_PER_BURST = 20;
-const BURST_INTERVAL = 0.4;
+const JAM_PAUSE = 0.4;
 /** The M230 chain gun: 625 rounds a minute, a heavy steady chug. */
 const GUN_RATE = 625 / 60;
 const ROCKET_SPEED = 600;
@@ -213,7 +232,7 @@ const DAMAGE: Record<Hit, Record<Armor, number>> = {
 };
 const SPLASH = { rocket: 12, hellfire: 8, sidewinder: 6 };
 
-const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6 };
+const BLAST_LIFE: Record<BlastKind, number> = { spark: 0.15, dust: 0.5, rocket: 0.8, hellfire: 1.2, kill: 2.5, smoke: 1.6, trail: 3.5, dud: 0.4, flare: 2.2, chaff: 6, flash: 0.2, flak: 4 };
 
 export const WEAPON_NAMES: Record<Weapon, string> = { sidewinder: 'SIDEWINDER', rockets: 'ROCKETS', hellfire: 'HELLFIRE', cannon: 'CANNON' };
 
@@ -314,6 +333,7 @@ export function createCombat(world: World, seed: number): Combat {
     gunQueue: 0,
     gunCooldown: 0,
     gunTimer: 0,
+    gunTarget: null,
     fireBlocked: false,
     nextSide: 1,
     kills: 0,
@@ -325,6 +345,7 @@ export function createCombat(world: World, seed: number): Combat {
     rand: rng(seed ^ 0x5eed),
     threats: createThreatStates(units),
     enemyRounds: [],
+    shells: [],
     enemyMissiles: [],
     damage: createDamage(),
     radarJam: false,
@@ -334,6 +355,7 @@ export function createCombat(world: World, seed: number): Combat {
     hitAt: -99,
     alert: '',
     alertAt: -99,
+    aaaCallAt: -99,
     downed: null,
   };
 }
@@ -527,23 +549,33 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   }
 
   if (!input.fireHeld) c.fireBlocked = false;
+  // the target the gun was firing at is gone: stop, don't swing forward and carry on
+  if (c.gunTarget !== null && c.lock === null) {
+    ceaseFire(c);
+    if (input.fireHeld) c.fireBlocked = true;
+  }
+  // auto fire stops the moment the trigger is released
+  if (input.autoFire && ((!input.fireHeld && !input.firePressed) || c.selected !== 'cannon')) ceaseFire(c);
   if (input.firePressed) {
     if (c.lock === null && c.candidate !== null) {
       c.lock = c.candidate;
       c.candidate = null;
       c.fireBlocked = true;
-    } else fire(c, h, world, input.look, input.realisticRockets);
-  } else if (input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
-    fire(c, h, world, input.look, input.realisticRockets);
+    } else fire(c, h, world, input.look, input.realistic);
+  } else if (input.autoFire && input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
+    fire(c, h, world, input.look, input.realistic);
   }
 
-  // gun: the burst goes out at the chain gun's rate
+  // gun: the rounds go out at the chain gun's rate
   c.gunCooldown -= dt;
   if (c.gunQueue > 0) {
     c.gunTimer -= dt;
     while (c.gunQueue > 0 && c.gunTimer <= 0) {
       c.gunQueue--;
+      c.stores.cannon--;
       c.gunTimer += 1 / GUN_RATE;
+      c.gunTarget = c.lock;
+      c.firedAt = c.time;
       spawnRound(c, h, world, input.look);
     }
   } else c.gunTimer = 0;
@@ -551,12 +583,19 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   countermeasures(c, h, input);
   stepRounds(c, world, dt);
   stepMissiles(c, world, dt);
-  stepEnemies(c, h, world, dt);
+  stepEnemies(c, h, world, dt, input.realistic);
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
   if (reason && !c.downed) c.downed = reason;
   for (const b of c.blasts) b.age += dt;
   c.blasts = c.blasts.filter((b) => b.age < b.life);
+}
+
+/** Drop whatever is left of the burst. */
+function ceaseFire(c: Combat) {
+  c.gunQueue = 0;
+  c.gunTarget = null;
+  c.gunCooldown = Math.min(c.gunCooldown, 1 / GUN_RATE);
 }
 
 function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRockets = false) {
@@ -593,15 +632,14 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRocke
         return;
       }
       if (c.damage.systems[SYS.gun] === 1 && c.rand() < 0.4) {
-        c.gunCooldown = BURST_INTERVAL;
+        c.gunCooldown = JAM_PAUSE;
         note(c, 'GUN JAMMED');
         return;
       }
       c.firedAt = c.time;
-      s.cannon--;
-      c.gunQueue += ROUNDS_PER_BURST;
-      // holding the trigger runs one burst straight into the next
-      c.gunCooldown = ROUNDS_PER_BURST / GUN_RATE;
+      // auto fire is fed 20 rounds at a time, so one runs straight into the next
+      c.gunQueue = Math.min(ROUNDS_PER_BURST, s.cannon);
+      c.gunCooldown = c.gunQueue / GUN_RATE;
       return;
     case 'rockets': {
       if (look !== 0) {

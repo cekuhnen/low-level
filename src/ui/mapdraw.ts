@@ -95,7 +95,7 @@ export const TROOP_GOLD = '#f6c83c';
 
 const SYMBOL_OF: Partial<Record<UnitKind, TroopSymbol>> = {
   infantry: 'infantry', tank: 'armor', bmp: 'armor', btr: 'armor', bunker: 'bunker',
-  zsu: 'aa', vulcan: 'aa', sa9: 'sam', truck: 'supply',
+  zsu: 'aa', s60: 'aa', vulcan: 'aa', sa9: 'sam', truck: 'supply',
 };
 const ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'bunker', 'supply'];
 

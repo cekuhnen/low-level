@@ -90,7 +90,7 @@ describe('TADS', () => {
     expect(c.candidate).toBe(0);
     press(c, h, world);
     expect(c.lock).toBe(0);
-    expect(c.stores.cannon).toBe(60); // the press that locks does not fire
+    expect(c.stores.cannon).toBe(1200); // the press that locks does not fire
   });
 
   it('gives no prompt for a target far off the crosshair', () => {
@@ -156,6 +156,19 @@ describe('weapons', () => {
     expect(c.kills).toBe(1);
   });
 
+  it('cannon destroys an S-60 gun', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['s60', 0, -600]]);
+    aimAt(h, c.units[0]);
+    stepCombat(c, h, world, idle(), DT);
+    press(c, h, world); // lock
+    for (let i = 0; i < 5 && c.units[0].alive; i++) {
+      press(c, h, world);
+      run(c, h, world, 2.1);
+    }
+    expect(c.units[0].alive).toBe(false);
+  });
+
   it('cannon barely scratches a tank', () => {
     const world = flatWorld();
     const { c, h } = setup(world, [['tank', 0, -600]]);
@@ -167,17 +180,58 @@ describe('weapons', () => {
       run(c, h, world, 2.1);
     }
     expect(c.units[0].alive).toBe(true);
-    expect(c.stores.cannon).toBe(57);
+    expect(c.stores.cannon).toBe(1200 - 60);
   });
 
-  it('holding Space keeps the cannon firing', () => {
+  it('burst mode gives 20 rounds a press, however long Space is held', () => {
     const world = flatWorld();
     const { c, h } = setup(world, []);
     stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
-    // a 20-round burst takes 1.9 s at 625 rounds a minute; holding on runs them together
     run(c, h, world, 4, { fireHeld: true });
-    expect(c.stores.cannon).toBe(60 - 3);
+    expect(c.stores.cannon).toBe(1200 - 20);
   });
+
+  it('auto fire runs while Space is held and stops on release', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    stepCombat(c, h, world, { ...idle(), autoFire: true, firePressed: true, fireHeld: true }, DT);
+    run(c, h, world, 4, { autoFire: true, fireHeld: true });
+    const used = 1200 - c.stores.cannon;
+    expect(used).toBeGreaterThanOrEqual(40);
+    expect(used).toBeLessThanOrEqual(43);
+    run(c, h, world, 1, { autoFire: true });
+    expect(c.stores.cannon).toBe(1200 - used);
+    // and answers again at once
+    press(c, h, world, { autoFire: true });
+    expect(c.stores.cannon).toBe(1200 - used - 1);
+  });
+
+  it('fires only the rounds that are left', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    c.stores.cannon = 7;
+    press(c, h, world);
+    run(c, h, world, 3);
+    expect(c.stores.cannon).toBe(0);
+  });
+
+  for (const autoFire of [false, true]) {
+    it(`ceases fire when the target dies (${autoFire ? 'auto' : 'burst'})`, () => {
+      const world = flatWorld();
+      const { c, h } = setup(world, [['truck', 0, -300]]);
+      c.units[0].hp = 0.5;
+      aimAt(h, c.units[0]);
+      stepCombat(c, h, world, idle(), DT);
+      press(c, h, world); // lock
+      stepCombat(c, h, world, { ...idle(), autoFire, firePressed: true, fireHeld: true }, DT);
+      run(c, h, world, 1, { autoFire, fireHeld: true });
+      expect(c.units[0].alive).toBe(false);
+      const left = c.stores.cannon;
+      expect(1200 - left).toBeLessThan(12);
+      run(c, h, world, 3, { autoFire, fireHeld: true });
+      expect(c.stores.cannon).toBe(left);
+    });
+  }
 
   it('the chain gun fires at 625 rounds a minute, each round heard', () => {
     const world = flatWorld();
@@ -299,7 +353,7 @@ describe('aiming', () => {
   });
 
   /** Fire one pair at a locked truck 800 m out and say whether it was hit. */
-  function rocketShot(realisticRockets: boolean, setUp: (h: Heli) => void): boolean {
+  function rocketShot(realistic: boolean, setUp: (h: Heli) => void): boolean {
     const world = flatWorld();
     const { c, h } = setup(world, [['truck', 0, -800]], 40);
     c.units[0].hp = 1e6;
@@ -307,8 +361,8 @@ describe('aiming', () => {
     setUp(h);
     select(c, h, world, 'rockets');
     c.lock = 0;
-    press(c, h, world, { realisticRockets });
-    run(c, h, world, 3, { realisticRockets });
+    press(c, h, world, { realistic });
+    run(c, h, world, 3, { realistic });
     return c.units[0].hp < 1e6;
   }
 

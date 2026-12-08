@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { PAL } from './palette';
 import type { Heli } from '../sim/flight';
-import { CombatView } from './combatView';
+import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
 
 const EYE_HEIGHT = 2.4;
@@ -184,6 +184,7 @@ export class WorldView {
 
     for (const b of world.buildings) scene.add(buildingMesh(b));
     this.combat = new CombatView(scene);
+    this.camera.layers.enable(EYE_LAYER);
   }
 
   /**

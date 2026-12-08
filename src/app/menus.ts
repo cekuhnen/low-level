@@ -289,7 +289,7 @@ export class SummaryScreen extends Menu {
     g.text('WESTERN EUROPE', 130, 58, PAL.grey);
     const rows: [string, string, string][] = [
       ['STYLE', STYLE_NAMES[app.roster.style], 'HOW FAR YOU PUT YOUR NECK OUT'],
-      ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND, TRIM, ROCKET AIM' : 'THE CRAFT HOLDS ITSELF STEADY'],
+      ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND, TRIM, ROCKET AIM, LONG AAA' : 'THE CRAFT HOLDS ITSELF STEADY'],
       ['LANDING', s.realisticLanding ? 'REALISTIC' : 'EASY', s.realisticLanding ? 'LAND GENTLY OR BREAK THE GEAR' : 'FIRM LANDINGS ARE FORGIVEN'],
       ['ENEMY', `${LINE_NAMES[app.roster.line]} UNITS`, app.roster.line === 1 ? 'ELITE CREWS, QUICK TO TRACK YOU' : app.roster.line === 2 ? 'TRAINED CREWS' : 'RESERVISTS, SLOW TO REACT'],
       ['TIME', s.night ? 'NIGHT' : 'DAY', s.night ? 'DARK OUTSIDE; TADS SEES IN INFRARED' : 'GOOD VISIBILITY, FOR THEM TOO'],
@@ -384,7 +384,7 @@ export class BriefingScreen extends Menu {
 // ------------------------------------------------------------------------------ intel
 
 const ROLE: Record<UnitKind, string> = {
-  tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', sa9: 'MISSILE LAUNCHER',
+  tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
   truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', vulcan: 'OUR AIR DEFENSE',
 };
 
@@ -403,7 +403,7 @@ export class IntelScreen extends Menu {
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
     // the dangerous ones first
-    const order: UnitKind[] = ['hind', 'sa9', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
+    const order: UnitKind[] = ['hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
     const rough = (n: number) => (n === 1 ? 'ONE' : n <= 3 ? 'A FEW' : n <= 6 ? 'SEVERAL' : 'MANY');
     g.text(`EXPECTED IN THE SECTOR - ${LINE_NAMES[m.line]} UNITS`, W / 2, 21, PAL.lightBlue, 'small', 'center');
     let y = 31;
@@ -412,13 +412,13 @@ export class IntelScreen extends Menu {
       if (!n) continue;
       const t = THREATS[k];
       const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
-        : t ? `${t.weapon === 'gun' ? 'GUN' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
+        : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
         : 'NO THREAT TO AIRCRAFT';
       const danger = k === 'hind' || t?.track === 'radar' || t?.weapon === 'sam';
       g.text(UNIT_TYPES[k].name, 16, y, danger ? PAL.amber : PAL.white);
       g.text(rough(n), 304, y, DIM, 'big', 'right');
       g.text(`${ROLE[k]} - ${threat}`, 16, y + 8, DIM, 'small');
-      y += 16;
+      y += 14;
     }
     const tip = m.line === 1 ? 'ELITE CREWS TRACK YOU FAST. STAY LOW AND KEEP MOVING'
       : m.line === 2 ? 'TRAINED CREWS. HUG THE GROUND NEAR AIR DEFENSES'

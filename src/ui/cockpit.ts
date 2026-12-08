@@ -450,7 +450,7 @@ function drawStores(g: Gfx, s: CockpitState) {
     ['rockets', 'FFR', '#ffb040'],
     ['hellfire', 'HEL', '#ff6a5a'],
     ['chaff', 'CHF', '#c8d0d8'],
-    ['cannon', 'GUN', '#ffe060'],
+    ['cannon', 'G', '#ffe060'], // one letter: up to four digits of rounds follow
     ['flares', 'FLR', '#ffffff'],
   ];
   const cw = STORES.w / 3;

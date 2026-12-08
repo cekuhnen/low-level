@@ -104,6 +104,7 @@ export interface PauseInfo {
   realisticLanding: boolean;
   pedalMode: 'tap' | 'hold';
   classicSight: boolean;
+  autoFire: boolean;
   retro: boolean;
   sound: boolean;
 }
@@ -128,6 +129,7 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text(`K  SIGHT: ${p.classicSight ? 'CLASSIC 1989' : 'MODERN'}`, 30, y + 25, PAL.blue);
   g.text('N  ABORT MISSION', 200, y + 1, PAL.blue);
   g.text('P  CONTINUE', 200, y + 9, PAL.blue);
+  g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, 200, y + 25, PAL.blue);
 }
 
 export interface ResultInfo {
@@ -203,7 +205,7 @@ export function drawLanded(g: Gfx, l: LandedInfo) {
       g.text(word, 160 + col * 124, y, color, 'small', 'right');
     });
     const s = l.stores;
-    g.text(`AIM-9 ${s.sidewinder}  FFR ${s.rockets}  HEL ${s.hellfire}  GUN ${s.cannon * 20}  CHAFF ${s.chaff}  FLARE ${s.flares}`, 160, 120, PAL.darkGrey, 'small', 'center');
+    g.text(`AIM-9 ${s.sidewinder}  FFR ${s.rockets}  HEL ${s.hellfire}  GUN ${s.cannon}  CHAFF ${s.chaff}  FLARE ${s.flares}`, 160, 120, PAL.darkGrey, 'small', 'center');
   } else {
     const opt = (key: string, text: string, on: boolean, y: number) => {
       g.text(key, 60, y, on ? PAL.darkRed : PAL.grey);

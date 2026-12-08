@@ -13,6 +13,8 @@ export interface Settings extends FlightSettings {
   windowHud: boolean;
   /** The 1989 sight: a plain cross, and boxes round the targets (K on the pause card). */
   classicSight: boolean;
+  /** Cannon fires as long as Space is held, not in bursts of 20 (B on the pause card). */
+  autoFire: boolean;
   /** Fly the mission by night (assignment screen). */
   night: boolean;
   /** Training: no damage, endless stores and fuel, crashes forgiven, nothing scored. */
@@ -20,7 +22,7 @@ export interface Settings extends FlightSettings {
 }
 
 export function loadSettings(): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, night: false, training: false };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

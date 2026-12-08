@@ -9,6 +9,11 @@
 // Firing: guns spray bursts with lead (worse against a fast mover); SAMs launch IR missiles
 // that pursue with a limited turn rate, so a hard jink can beat them. Flares and the IR
 // jammer fool seekers by quality; a fooled missile flies on straight.
+// Realistic flight: the ZSU-23-4 fires long bursts, a stream of tracer you can see and get out
+// of the way of. Its sight lags your changes of speed, so the stream trails a jink; each round
+// that connects counts less, and losing you (hill, chaff) cuts the burst short.
+// The S-60 57mm throws clips of four shells fuzed to burst where you will be when they arrive,
+// a few seconds later: change speed, height or heading and they burst where you were.
 // Hinds wait until they see you, charge, fire forward, overshoot and come round again.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
 
@@ -51,6 +56,26 @@ const CLUTTER_RANGE = 1200;
 const HELI_RADIUS = 5;
 const ROUND_SPEED = 1000;
 const BURST = 10;
+/** The long burst: how long, rounds a second, and the pause after it, seconds. */
+const LONG_BURST = 2.5;
+const LONG_RATE = 20;
+const LONG_PAUSE = 2.5;
+/** Chance a connecting round of a long burst counts: five times the rounds, similar harm. */
+const LONG_HARM = 0.3;
+/** How long the gun's sight takes to follow a change of the target's speed, seconds. */
+const AIM_LAG = 1;
+/** The S-60: shells to a clip, seconds between them (about 110 a minute), and their speed. */
+const CLIP = 4;
+const SHELL_GAP = 0.55;
+const SHELL_SPEED = 850;
+/** Aim error as a share of the range; jammed or chaffed radar doubles it. */
+const FLAK_SPREAD = 0.006;
+/** A burst this close hurts like a missile warhead; out to FLAK_REACH, splinters. */
+export const FLAK_LETHAL = 7;
+export const FLAK_REACH = 18;
+const SPLINTER_HARM = 0.6;
+/** Seconds between "TRIPLE A" calls. */
+const AAA_CALL_GAP = 8;
 // Shoulder and vehicle IR SAMs (SA-7, SA-9) fly at about Mach 1.2. Slower than the real
 // thing would be to the second, but a SAM from 3 km still gives you some ten seconds to turn
 // across its path, dive into cover or drop a flare.
@@ -77,6 +102,14 @@ export interface ThreatState {
   ammo: number;
   burst: number;
   seen: boolean;
+  /** Long burst: seconds left, rounds owed, and the target speed the gun's sight believes. */
+  stream: number;
+  owed: number;
+  aimV: Vec3;
+  /** Heavy gun: shells left in the clip, seconds to the next, and when it last fired. */
+  clip: number;
+  clipT: number;
+  shotAt: number;
 }
 
 export interface EnemyMissile {
@@ -90,7 +123,7 @@ export interface EnemyMissile {
 }
 
 export function createThreatStates(units: Unit[]): ThreatState[] {
-  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, burst: 0, seen: false }));
+  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, burst: 0, seen: false, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
 }
 
 export function heliCentre(h: Heli): Vec3 {
@@ -117,7 +150,7 @@ function canSee(c: Combat, h: Heli, u: Unit, dist: number, range: number): boole
   return !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
 }
 
-export function stepEnemies(c: Combat, h: Heli, world: World, dt: number) {
+export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realistic = false) {
   const hc = heliCentre(h);
   const hv: Vec3 = [h.vx, h.vy, h.vz];
   const range = visualRange(c, h);
@@ -137,17 +170,30 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number) {
     if (!u.enemy && !(u.base !== undefined && c.hostileBases.includes(u.base))) {
       st.seen = false;
       st.track = 0;
+      st.stream = 0;
+      st.clip = 0;
       continue;
     }
     const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
     const dist = len(sub(hc, uc));
-    st.seen = alive && canSee(c, h, u, dist, range);
+    st.seen = alive && canSee(c, h, u, dist, t.reach && !radarBlocked ? range * t.reach : range);
     const rate = t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1;
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
     if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
       st.cool = t.reload * c.skill.reload;
-      if (t.weapon === 'gun') {
+      if (t.weapon === 'flak') {
+        st.clip = CLIP;
+        st.clipT = 0;
+        st.aimV = [...hv] as Vec3;
+        callAaa(c, h, uc, dist, '57MM FLAK');
+      } else if (realistic && u.kind === 'zsu') {
+        st.cool = (LONG_BURST + LONG_PAUSE) * c.skill.reload;
+        st.stream = LONG_BURST;
+        st.owed = 1;
+        st.aimV = [...hv] as Vec3;
+        callAaa(c, h, uc, dist, 'TRIPLE A');
+      } else if (t.weapon === 'gun') {
         st.burst = BURST;
         c.events.push({ sound: 'enemyGun', p: uc });
       } else {
@@ -160,13 +206,54 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number) {
       // lead the target; a fast mover is harder to hit
       fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread);
     }
+    if (st.clip > 0) {
+      if (!st.seen) st.clip = 0;
+      else {
+        st.aimV = add(st.aimV, sub(hv, st.aimV), Math.min(1, dt / AIM_LAG));
+        st.clipT -= dt;
+        if (st.clipT <= 0) {
+          st.clip--;
+          st.clipT = SHELL_GAP;
+          st.shotAt = c.time;
+          fireShell(c, uc, hc, st.aimV, FLAK_SPREAD * c.skill.spread * (radarBlocked ? 2 : 1));
+        }
+      }
+    }
+    if (st.stream > 0) {
+      // lost you, or the radar picture was wiped (chaff): the burst breaks off
+      if (!st.seen || st.track < 0.5) {
+        st.stream = 0;
+        continue;
+      }
+      const k = Math.min(1, dt / AIM_LAG);
+      st.aimV = add(st.aimV, sub(hv, st.aimV), k);
+      // the gun's ripping sound again every 0.4 s of fire
+      if (Math.floor(st.stream / 0.4) !== Math.floor((st.stream - dt) / 0.4)) c.events.push({ sound: 'enemyGun', p: uc });
+      st.stream -= dt;
+      st.owed += LONG_RATE * dt;
+      while (st.owed >= 1) {
+        st.owed--;
+        fireRound(c, uc, hc, st.aimV, (0.006 + 0.004 * clamp(kt / 100, 0, 1)) * c.skill.spread, LONG_HARM);
+      }
+    }
   }
 
   stepEnemyRounds(c, h, world, dt);
+  stepShells(c, h, dt);
   stepEnemyMissiles(c, h, world, dt);
 }
 
-function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number) {
+/** A radio call as the guns open up, so you know where to look. */
+function callAaa(c: Combat, h: Heli, from: Vec3, dist: number, what: string) {
+  if (c.time - c.aaaCallAt < AAA_CALL_GAP) return;
+  c.aaaCallAt = c.time;
+  // a missile call or a hit report that just went out matters more
+  if (c.time - c.alertAt < 2) return;
+  c.alert = `${what} ${clockBearing(h, from[0], from[2])} ${(dist / 1000).toFixed(1)} KM`;
+  c.alertAt = c.time;
+}
+
+function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, harm?: number) {
   const t = len(sub(hc, from)) / ROUND_SPEED;
   const aim = add(hc, hv, t);
   aim[1] += 0.5 * G * t * t;
@@ -174,9 +261,45 @@ function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number) {
   // scatter in two directions across the line of fire
   const side = norm([dir[2], 0, -dir[0]]);
   const up = norm([-dir[0] * dir[1], dir[0] * dir[0] + dir[2] * dir[2], -dir[2] * dir[1]]);
-  const g = () => (c.rand() + c.rand() + c.rand() + c.rand() - 2) * 1.73;
+  const g = () => gauss(c.rand);
   dir = norm(add(add(dir, side, g() * sigma), up, g() * sigma));
-  c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5 });
+  c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5, harm });
+}
+
+function gauss(rand: () => number): number {
+  return (rand() + rand() + rand() + rand() - 2) * 1.73;
+}
+
+/** One 57 mm round: fuzed for where the gun's sight expects you when it gets there. */
+function fireShell(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, spread: number) {
+  let t = len(sub(hc, from)) / SHELL_SPEED;
+  for (let i = 0; i < 2; i++) t = len(sub(add(hc, hv, t), from)) / SHELL_SPEED;
+  const miss = len(sub(hc, from)) * spread;
+  const at = add(add(hc, hv, t), [gauss(c.rand), gauss(c.rand), gauss(c.rand)], miss);
+  const muzzle: Vec3 = [from[0], from[1] + 1.5, from[2]];
+  const d = sub(at, muzzle);
+  c.shells.push({ p: muzzle, v: [d[0] / t, d[1] / t, d[2] / t], fuse: t });
+  c.events.push({ sound: 'impact', p: from });
+}
+
+function stepShells(c: Combat, h: Heli, dt: number) {
+  const hc = heliCentre(h);
+  c.shells = c.shells.filter((s) => {
+    const step = Math.min(dt, s.fuse);
+    s.p = add(s.p, s.v, step);
+    s.fuse -= dt;
+    if (s.fuse > 0) return true;
+    // the burst: a flash, then a black puff that hangs in the air
+    c.blasts.push({ kind: 'flak', p: [...s.p] as Vec3, age: 0, life: 4 });
+    c.blasts.push({ kind: 'flash', p: [...s.p] as Vec3, age: 0, life: 0.2 });
+    c.events.push({ sound: 'explosion', p: [...s.p] as Vec3 });
+    const d = len(sub(hc, s.p));
+    if (!h.crashed) {
+      if (d < FLAK_LETHAL) hurt(c, 'missile');
+      else if (d < FLAK_REACH && c.rand() < SPLINTER_HARM) hurt(c, 'gun');
+    }
+    return false;
+  });
 }
 
 /** "4 O'CLOCK": where a point lies around the helicopter, nose at twelve. */
@@ -217,7 +340,7 @@ function stepEnemyRounds(c: Combat, h: Heli, world: World, dt: number) {
     const p1 = add(r.p, r.v, dt);
     r.life -= dt;
     if (!h.crashed && segmentSphere(r.p, p1, hc, HELI_RADIUS) >= 0) {
-      hurt(c, 'gun');
+      if (r.harm === undefined || c.rand() < r.harm) hurt(c, 'gun');
       continue;
     }
     if (p1[1] <= terrainHeight(world, p1[0], p1[2])) continue;

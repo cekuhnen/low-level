@@ -231,6 +231,7 @@ export class Game {
           else if (code === 'KeyG') this.settings.realisticLanding = !this.settings.realisticLanding;
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
           else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
+          else if (code === 'KeyB') this.settings.autoFire = !this.settings.autoFire;
           else if (code === 'KeyN') {
             this.ending = 'abort';
             this.onDone(this.report());
@@ -551,7 +552,8 @@ export class Game {
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       select: null,
       look: this.look,
-      realisticRockets: this.settings.realisticFlight,
+      realistic: this.settings.realisticFlight,
+      autoFire: this.settings.autoFire,
     };
     for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
     if (flying) {

@@ -75,7 +75,7 @@ export function storesFor(l: Loadout): Stores {
     sidewinder: l.sidewinders ? 2 : 0,
     rockets: 2 * (count(l.inner, 'rockets') + count(l.outer, 'rockets')),
     hellfire: 2 * (count(l.inner, 'hellfire') + count(l.outer, 'hellfire')),
-    cannon: Math.floor(l.rounds / 20),
+    cannon: l.rounds,
     chaff: l.chaff,
     flares: l.flares,
   };

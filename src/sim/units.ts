@@ -7,7 +7,7 @@ import { rng } from './math';
 /** How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires. */
 export type Armor = 'soft' | 'light' | 'heavy' | 'bunker';
 
-export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan';
+export type UnitKind = 'tank' | 'bmp' | 'btr' | 'zsu' | 'sa9' | 'truck' | 'infantry' | 'bunker' | 'hind' | 'vulcan' | 's60';
 
 export interface UnitType {
   name: string;
@@ -30,6 +30,7 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   infantry: { name: 'INFANTRY', armor: 'soft', hp: 3, radius: 5, height: 0.9 },
   bunker: { name: 'BUNKER', armor: 'bunker', hp: 10, radius: 5, height: 1.2 },
   hind: { name: 'MI-24 HIND', armor: 'light', hp: 8, radius: 9, height: 2, air: true },
+  s60: { name: 'S-60 57MM', armor: 'light', hp: 5, radius: 4, height: 1.4 },
   /** Friendly air defence guarding each of our bases. */
   vulcan: { name: 'M163 VULCAN', armor: 'light', hp: 6, radius: 3.6, height: 1.3 },
 };
@@ -43,7 +44,8 @@ export type Seeker = 'poor' | 'fair' | 'good';
  * faster, and is what chaff and the radar jammer break); then it fires when in `range`.
  */
 export interface Threat {
-  weapon: 'gun' | 'sam';
+  /** flak: single heavy shells on time fuzes that burst in the air. */
+  weapon: 'gun' | 'sam' | 'flak';
   track: 'optical' | 'radar';
   seeker?: Seeker;
   range: number;
@@ -52,10 +54,13 @@ export interface Threat {
   reload: number;
   /** Missiles carried; guns never run dry. */
   ammo: number;
+  /** A radar director sees this much farther than the crew's eyes (unless jammed). */
+  reach?: number;
 }
 
 export const THREATS: Partial<Record<UnitKind, Threat>> = {
   zsu: { weapon: 'gun', track: 'radar', range: 2500, trackTime: 6, reload: 2.5, ammo: Infinity },
+  s60: { weapon: 'flak', track: 'radar', range: 4000, trackTime: 7, reload: 4.5, ammo: Infinity, reach: 1.6 },
   bunker: { weapon: 'gun', track: 'optical', range: 2000, trackTime: 8, reload: 3, ammo: Infinity },
   sa9: { weapon: 'sam', track: 'optical', seeker: 'fair', range: 4200, trackTime: 9, reload: 12, ammo: 4 },
   infantry: { weapon: 'sam', track: 'optical', seeker: 'poor', range: 3500, trackTime: 12, reload: 20, ammo: 2 },
@@ -106,11 +111,11 @@ export interface UnitGroup {
 
 const THEMES: { label: string; kinds: UnitKind[] }[] = [
   { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'bmp'] },
-  { label: 'AIR DEFENSE', kinds: ['zsu', 'sa9', 'truck', 'btr'] },
+  { label: 'AIR DEFENSE', kinds: ['zsu', 's60', 'sa9', 'truck', 'btr'] },
   { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'bunker', 'truck', 'truck'] },
   { label: 'ARMOR', kinds: ['tank', 'tank', 'btr', 'btr', 'zsu'] },
   { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'btr', 'infantry'] },
-  { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'sa9'] },
+  { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'sa9', 's60'] },
 ];
 
 /** Flat enough to park on: no hill under the spot or close around it. */

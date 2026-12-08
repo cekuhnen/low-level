@@ -51,6 +51,10 @@ function barrel(length: number, r: number, color: string, x: number, y: number, 
   return m;
 }
 
+/** Height of the S-60's trunnions and the length of its barrel, metres. */
+const S60_PIVOT = 2;
+const S60_BARREL = 5.2;
+
 /** Model for one unit kind, nose towards -z (north at heading 0). */
 function model(kind: UnitKind): THREE.Group {
   const g = new THREE.Group();
@@ -68,6 +72,31 @@ function model(kind: UnitKind): THREE.Group {
       for (const z of [-2.6, -0.9, 0.9, 2.6]) for (const x of [-1.45, 1.45]) g.add(box(0.4, 1, 1, '#222', x, 0, z));
       g.add(box(0.9, 0.5, 0.9, OLIVE_DARK, 0, 2.5, -1));
       break;
+    case 's60': {
+      // towed 57 mm gun: cross-shaped carriage on jacks, inside a ring of sandbags
+      g.add(box(1.1, 0.5, 6.4, OLIVE_DARK, 0, 0.5), box(5.4, 0.4, 0.8, OLIVE_DARK, 0, 0.5));
+      for (const x of [-1.2, 1.2]) for (const z of [-2.2, 2.2]) g.add(box(0.5, 1.1, 1.1, '#222', x, 0, z));
+      for (let i = 0; i < 8; i++) {
+        const a = ((i + 0.5) / 8) * Math.PI * 2;
+        const bag = box(3.3, 0.8, 0.8, SAND, Math.sin(a) * 4.8, 0, Math.cos(a) * 4.8);
+        bag.rotation.y = a;
+        g.add(bag);
+      }
+      // the mount turns, the cradle with the long barrel elevates
+      const turret = new THREE.Group();
+      turret.name = 'turret';
+      turret.add(box(2.2, 0.8, 2.2, OLIVE, 0, 0.9), box(0.9, 1.3, 0.2, OLIVE, -1, 1.5, -0.8), box(0.9, 1.3, 0.2, OLIVE, 1, 1.5, -0.8));
+      for (const x of [-1, 1]) turret.add(box(0.45, 1, 0.45, '#4a4a34', x, 1.7, 0.4));
+      const cradle = new THREE.Group();
+      cradle.name = 'cradle';
+      cradle.position.y = S60_PIVOT;
+      cradle.rotation.x = 0.5;
+      cradle.add(box(0.7, 0.6, 1.8, OLIVE, 0, -0.3, 0.2), barrel(S60_BARREL, 0.14, '#222', 0, 0, -0.5));
+      cradle.add(box(0.4, 0.4, 0.5, '#222', 0, -0.2, -0.5 - S60_BARREL));
+      turret.add(cradle);
+      g.add(turret);
+      break;
+    }
     case 'vulcan':
       g.add(hull(2.7, 1.5, 4.9, 1.4, '#4a5636', 0.6), box(2.8, 0.4, 4.6, '#2e3422'));
       g.add(box(1.6, 0.8, 1.6, '#4a5636', 0, 1.9, 0.6));
@@ -137,8 +166,16 @@ function wreckify(g: THREE.Group, u: Unit) {
 /** Motor glow radius per metre of distance (about a pixel and a half across), and its least. */
 const GLOW_SIZE = 0.0035;
 const GLOW_MIN = 0.3;
+/** The same for the dot on an enemy tracer round. */
+const TRACER_SIZE = 0.0045;
+const TRACER_MAX = 3.5;
+/**
+ * Render layer of those dots and the muzzle flashes: the pilot's eye sees it, the zoomed
+ * target camera does not (rounds passing its lens would fill the screen).
+ */
+export const EYE_LAYER = 1;
 const tmp = new THREE.Vector3();
-const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff']);
+const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff', 'flak']);
 
 const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
   spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
@@ -152,6 +189,9 @@ const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number;
   // an enemy missile's motor smoke: thick and slow to clear, so you can see where it came from
   trail: { color: '#f4f4f4', end: '#a8a8a8', from: 0.5, to: 2.8, rise: 0.8, opacity: 0.55 },
   dud: { color: '#a89068', end: '#808080', from: 1, to: 3, rise: 0.5, opacity: 0.7 },
+  // a 57 mm shell bursting: a hard flash, then black smoke that hangs where it went off
+  flash: { color: '#ffffe0', end: '#ff9020', from: 3, to: 7, rise: 0, opacity: 1 },
+  flak: { color: '#242220', end: '#4a4642', from: 3, to: 8, rise: 0.5, opacity: 0.9 },
   flare: { color: '#ffffff', end: '#ffd060', from: 0.8, to: 0.5, rise: -14, opacity: 1 },
   chaff: { color: '#c8ccd0', end: '#9aa0a6', from: 2, to: 9, rise: -4, opacity: 0.35 },
 };
@@ -196,6 +236,7 @@ export class CombatView {
   private missiles: Pool<THREE.Mesh>;
   private blasts: Pool<THREE.Mesh>;
   private enemyTracers: Pool<THREE.Mesh>;
+  private enemyGlow: Pool<THREE.Mesh>;
   private enemyMissiles: Pool<THREE.Mesh>;
   private burning: Pool<THREE.Mesh>;
   private flames: Pool<THREE.Mesh>;
@@ -231,6 +272,12 @@ export class CombatView {
     const enemyTracerMat = new THREE.MeshBasicMaterial({ color: '#ff7040' });
     enemyTracerMat.userData.glow = true;
     this.enemyTracers = new Pool(this.group, () => new THREE.Mesh(tracerGeo, enemyTracerMat));
+    const enemyGlowGeo = new THREE.IcosahedronGeometry(1, 0);
+    this.enemyGlow = new Pool(this.group, () => {
+      const m = new THREE.Mesh(enemyGlowGeo, enemyTracerMat);
+      m.layers.set(EYE_LAYER);
+      return m;
+    });
     this.enemyMissiles = new Pool(this.group, () => new THREE.Mesh(missileGeo, missileMat));
     const blastGeo = new THREE.IcosahedronGeometry(1, 0);
     const glowing = (p: THREE.MeshBasicMaterialParameters) => {
@@ -277,6 +324,14 @@ export class CombatView {
         const rotor = m.getObjectByName('rotor');
         if (rotor) rotor.visible = u.alive || u.air.falling;
       }
+      // the S-60 swings round and raises its barrel as it follows you
+      if (u.kind === 's60' && u.alive && c.threats[i].track > 0.5) {
+        const dx = eye.x - u.x, dz = eye.z - u.z;
+        const turret = m.getObjectByName('turret');
+        const cradle = m.getObjectByName('cradle');
+        if (turret) turret.rotation.y = u.heading - Math.atan2(dx, -dz);
+        if (cradle) cradle.rotation.x = Math.max(0.05, Math.atan2(eye.y - u.y - S60_PIVOT, Math.hypot(dx, dz)));
+      }
       if (!u.alive && !this.wrecked[i] && !u.air?.falling) {
         wreckify(this.unitMeshes[i], u);
         this.wrecked[i] = true;
@@ -293,12 +348,40 @@ export class CombatView {
     this.tracers.end();
 
     this.enemyTracers.begin();
+    this.enemyGlow.begin();
     for (const r of c.enemyRounds) {
+      // the burning tracer: a dot that stays visible far off and coming straight at you
+      const dot = this.enemyGlow.next();
+      dot.position.set(r.p[0], r.p[1], r.p[2]);
+      dot.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.2, eye.distanceTo(dot.position) * TRACER_SIZE)));
       const m = this.enemyTracers.next();
       m.position.set(r.p[0], r.p[1], r.p[2]);
       m.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
     }
+    // muzzle flash flickering on a gun in a long burst, to show where the stream comes from
+    c.units.forEach((u, i) => {
+      if (!u.alive || !(c.threats[i]?.stream > 0)) return;
+      const flash = this.enemyGlow.next();
+      flash.position.set(u.x, u.y + 3.2, u.z);
+      flash.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.8, eye.distanceTo(flash.position) * TRACER_SIZE)) * (1 + 0.35 * Math.sin(c.time * 70)));
+    });
+    // 57 mm shells: one bright tracer each, and a big flash at the gun as it leaves
+    for (const sh of c.shells) {
+      const dot = this.enemyGlow.next();
+      dot.position.set(sh.p[0], sh.p[1], sh.p[2]);
+      dot.scale.setScalar(Math.min(TRACER_MAX, Math.max(0.3, eye.distanceTo(dot.position) * TRACER_SIZE)));
+    }
+    c.units.forEach((u, i) => {
+      const since = c.time - (c.threats[i]?.shotAt ?? -99);
+      if (!u.alive || since < 0 || since > 0.18) return;
+      const flash = this.enemyGlow.next();
+      const dx = eye.x - u.x, dz = eye.z - u.z;
+      const far = Math.hypot(dx, dz) || 1;
+      flash.position.set(u.x + (dx / far) * 4, u.y + 5, u.z + (dz / far) * 4);
+      flash.scale.setScalar(Math.min(9, Math.max(2, eye.distanceTo(flash.position) * TRACER_SIZE * 1.6)) * (1 - since * 3));
+    });
     this.enemyTracers.end();
+    this.enemyGlow.end();
 
     this.enemyMissiles.begin();
     this.flames.begin();
