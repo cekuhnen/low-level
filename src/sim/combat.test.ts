@@ -1,0 +1,344 @@
+import { describe, expect, it } from 'vitest';
+import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, type Combat, type CombatInput, type Weapon } from './combat';
+import { createThreatStates } from './enemy';
+import { createFlyingHeli, type Heli } from './flight';
+import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
+import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
+
+const DT = 1 / 60;
+
+/** Same sector without hills, so line of sight is never in question unless a test adds one. */
+function flatWorld(): World {
+  return { ...generateWorld(1986), hills: [], grid: new Map() };
+}
+
+function idle(): CombatInput {
+  return { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
+}
+
+/** A combat with only the given units, all north of a hovering helicopter at (0, 0). */
+function setup(world: World, kinds: [UnitKind, number, number][], altitude = 20): { c: Combat; h: Heli } {
+  const c = createCombat(world, 7);
+  c.units = kinds.map(([kind, x, z], id): Unit => ({ id, kind, x, y: 0, z, heading: 0, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: 0 }));
+  c.los = c.units.map(() => true);
+  c.threats = createThreatStates(c.units);
+  const h = createFlyingHeli(0, 0, 0, altitude);
+  return { c, h };
+}
+
+/** Point the nose at a unit (heading and pitch), as the pilot would. */
+function aimAt(h: Heli, u: Unit) {
+  const e = eyePos(h);
+  const dx = u.x - e[0], dz = u.z - e[2], dy = u.y + UNIT_TYPES[u.kind].height - e[1];
+  h.heading = Math.atan2(dx, -dz);
+  h.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+}
+
+function run(c: Combat, h: Heli, world: World, seconds: number, input: Partial<CombatInput> = {}) {
+  for (let t = 0; t < seconds; t += DT) stepCombat(c, h, world, { ...idle(), ...input }, DT);
+}
+
+function press(c: Combat, h: Heli, world: World, extra: Partial<CombatInput> = {}) {
+  stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true, ...extra }, DT);
+  stepCombat(c, h, world, { ...idle(), ...extra }, DT);
+}
+
+function select(c: Combat, h: Heli, world: World, w: Weapon) {
+  stepCombat(c, h, world, { ...idle(), select: w }, DT);
+}
+
+describe('unit placement', () => {
+  const world = generateWorld(1986);
+  const { units, groups } = placeUnits(world, 1986);
+
+  it('places several groups away from the home base', () => {
+    expect(groups.length).toBe(6);
+    for (const g of groups) expect(Math.hypot(g.x - world.home.x, g.z - world.home.z)).toBeGreaterThan(2400);
+  });
+
+  it('parks every unit on flat ground', () => {
+    expect(units.length).toBeGreaterThan(20);
+    for (const u of units) expect(terrainHeight(world, u.x, u.z)).toBe(0);
+  });
+
+  it('has two Hinds waiting', () => {
+    expect(units.filter((u) => u.kind === 'hind' && u.air?.mode === 'wait').length).toBe(2);
+  });
+
+  it('is the same for the same seed', () => {
+    expect(placeUnits(world, 1986).units).toEqual(units);
+  });
+});
+
+describe('line of sight', () => {
+  it('is blocked by a hill between low points and clear over its top', () => {
+    const world = flatWorld();
+    const hill = makeHill(0, -1000, 120, 300, 4, 0, 1, 0);
+    world.hills.push(hill);
+    for (let ix = -2; ix <= 2; ix++) for (let iz = -3; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+    expect(lineOfSight(world, [0, 10, 0], [0, 2, -2000])).toBe(false);
+    expect(lineOfSight(world, [0, 400, 0], [0, 2, -2000])).toBe(true);
+  });
+});
+
+describe('TADS', () => {
+  it('prompts for a target near the crosshair and locks it with Space', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -900]]);
+    aimAt(h, c.units[0]);
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.candidate).toBe(0);
+    press(c, h, world);
+    expect(c.lock).toBe(0);
+    expect(c.stores.cannon).toBe(60); // the press that locks does not fire
+  });
+
+  it('gives no prompt for a target far off the crosshair', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 400, -900]]);
+    h.heading = 0;
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.candidate).toBeNull();
+  });
+
+  it('Tab locks the target nearest the crosshair, then steps by range; Shift+Tab steps back', () => {
+    const world = flatWorld();
+    // 0 far and off to the right, 1 close and to the left, 2 dead ahead at middle range
+    const { c, h } = setup(world, [['truck', 500, -2500], ['tank', -300, -900], ['bmp', 0, -1500]]);
+    h.pitch = -1.5 * (Math.PI / 180);
+    expect(visibleTargets(c, h, 0)[0]).toBe(2);
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(2);
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(0); // after the middle one comes the farthest
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(1); // and round to the closest
+    stepCombat(c, h, world, { ...idle(), prevTarget: true }, DT);
+    expect(c.lock).toBe(0);
+  });
+
+  it('prompts within 12 degrees of the crosshair', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 150, -1000]]); // about 8.5 degrees right
+    h.pitch = -1 * (Math.PI / 180);
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.candidate).toBe(0);
+  });
+
+  it('keeps the lock through a 90-degree turn, drops it past the turret limit', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -900]]);
+    aimAt(h, c.units[0]);
+    stepCombat(c, h, world, idle(), DT);
+    press(c, h, world);
+    expect(c.lock).toBe(0);
+    h.heading += Math.PI / 2;
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.lock).toBe(0);
+    h.heading += Math.PI / 3; // 150 degrees off the nose
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.lock).toBeNull();
+  });
+});
+
+describe('weapons', () => {
+  it('cannon destroys a truck at 600 m', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', 0, -600]]);
+    aimAt(h, c.units[0]);
+    stepCombat(c, h, world, idle(), DT);
+    press(c, h, world); // lock
+    for (let i = 0; i < 4 && c.units[0].alive; i++) {
+      press(c, h, world);
+      run(c, h, world, 1.2);
+    }
+    expect(c.units[0].alive).toBe(false);
+    expect(c.kills).toBe(1);
+  });
+
+  it('cannon barely scratches a tank', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -600]]);
+    aimAt(h, c.units[0]);
+    stepCombat(c, h, world, idle(), DT);
+    press(c, h, world);
+    for (let i = 0; i < 3; i++) {
+      press(c, h, world);
+      run(c, h, world, 2.1);
+    }
+    expect(c.units[0].alive).toBe(true);
+    expect(c.stores.cannon).toBe(57);
+  });
+
+  it('holding Space keeps the cannon firing', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    // a 20-round burst takes 1.9 s at 625 rounds a minute; holding on runs them together
+    run(c, h, world, 4, { fireHeld: true });
+    expect(c.stores.cannon).toBe(60 - 3);
+  });
+
+  it('the chain gun fires at 625 rounds a minute, each round heard', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    let shots = c.events.filter((e) => e.sound === 'cannon').length;
+    for (let t = DT; t < 1; t += DT) {
+      stepCombat(c, h, world, idle(), DT);
+      shots += c.events.filter((e) => e.sound === 'cannon').length;
+    }
+    expect(shots).toBeGreaterThanOrEqual(10);
+    expect(shots).toBeLessThanOrEqual(11);
+  });
+
+  it('a Hellfire kills a tank at 2 km', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -2000]], 40);
+    aimAt(h, c.units[0]);
+    select(c, h, world, 'hellfire');
+    press(c, h, world); // lock
+    press(c, h, world); // launch
+    expect(c.stores.hellfire).toBe(7);
+    run(c, h, world, 8);
+    expect(c.units[0].alive).toBe(false);
+  });
+
+  it('a Hellfire does not arm inside 250 m', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['tank', 0, -150]], 15);
+    aimAt(h, c.units[0]);
+    select(c, h, world, 'hellfire');
+    press(c, h, world);
+    press(c, h, world);
+    run(c, h, world, 3);
+    expect(c.units[0].alive).toBe(true);
+    expect(c.note).toBe('HELLFIRE DID NOT ARM');
+  });
+
+  it('a Hellfire needs a lock', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    select(c, h, world, 'hellfire');
+    press(c, h, world);
+    expect(c.stores.hellfire).toBe(8);
+    expect(c.note).toBe('HELLFIRE NEEDS A LOCK');
+  });
+
+  it('rockets fly at the crosshair without a lock and kill infantry', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['infantry', 0, -800]]);
+    aimAt(h, c.units[0]);
+    h.pitch += 0.002; // allow for drop
+    select(c, h, world, 'rockets');
+    c.candidate = null;
+    c.lock = 0; // already locked, so Space fires
+    for (let i = 0; i < 3 && c.units[0].alive; i++) {
+      press(c, h, world);
+      run(c, h, world, 2);
+    }
+    expect(c.units[0].alive).toBe(false);
+  });
+
+  it('rockets and Hellfires only fire looking ahead', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    select(c, h, world, 'rockets');
+    press(c, h, world, { look: 1 });
+    expect(c.stores.rockets).toBe(38);
+    expect(c.note).toBe('LOOK AHEAD TO FIRE');
+  });
+
+  it('the cannon follows the lock to the side', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['truck', -350, -30]]);
+    h.pitch = 0;
+    stepCombat(c, h, world, { ...idle(), look: -1, nextTarget: true }, DT);
+    expect(c.lock).toBe(0);
+    for (let i = 0; i < 6 && c.units[0].alive; i++) {
+      press(c, h, world, { look: -1 });
+      run(c, h, world, 1, { look: -1 });
+    }
+    expect(c.units[0].alive).toBe(false);
+  });
+
+  it('sidewinders have nothing to shoot at without Hinds', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, []);
+    select(c, h, world, 'sidewinder');
+    press(c, h, world);
+    expect(c.stores.sidewinder).toBe(2);
+    expect(c.note).toBe('NO AIR TARGETS');
+  });
+});
+
+describe('aiming', () => {
+  it('rocket pairs and unlocked cannon land on the crosshair, moving or not', () => {
+    const world = flatWorld();
+    for (const weapon of ['rockets', 'cannon'] as Weapon[]) {
+      for (const kt of [0, 80]) {
+        let hit = 0;
+        for (let trial = 0; trial < 10; trial++) {
+          const { c, h } = setup(world, [['truck', 0, -600]], 40);
+          c.rand = (() => { let s = trial + 1; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+          c.units[0].hp = 1e6;
+          h.vz = -kt * 0.5144;
+          aimAt(h, c.units[0]);
+          c.stores.rockets = 10;
+          // the first press locks what is under the cross, the second fires
+          stepCombat(c, h, world, { ...idle(), select: weapon }, DT);
+          stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+          stepCombat(c, h, world, idle(), DT);
+          stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+          run(c, h, world, 3);
+          if (c.units[0].hp < 1e6) hit++;
+        }
+        expect(hit, `${weapon} at ${kt} kt`).toBeGreaterThanOrEqual(8);
+      }
+    }
+  });
+
+  it('a Hellfire flies a lofted arc and still hits, near or far, from either rail', () => {
+    const world = flatWorld();
+    for (const range of [600, 1500, 3500]) {
+      for (const shot of [0, 1]) {
+        const { c, h } = setup(world, [['tank', 0, -range]], 40);
+        aimAt(h, c.units[0]);
+        c.lock = 0;
+        c.stores.hellfire = 4;
+        if (shot) c.nextSide = -c.nextSide;
+        stepCombat(c, h, world, { ...idle(), select: 'hellfire', firePressed: true, fireHeld: true }, DT);
+        const m = c.missiles[0];
+        const y0 = m.p[1];
+        let peak = 0;
+        let side = 0;
+        for (let t = 0; t < 20 && c.missiles.length; t += DT) {
+          stepCombat(c, h, world, idle(), DT);
+          peak = Math.max(peak, m.p[1] - y0);
+          side = Math.max(side, Math.abs(m.p[0]));
+        }
+        expect(c.units[0].alive, `range ${range}`).toBe(false);
+        expect(side, `range ${range}`).toBeGreaterThan(range >= 1500 ? 5 : 2.5);
+        if (range >= 1500) expect(peak, `range ${range}`).toBeGreaterThan(25);
+      }
+    }
+  });
+});
+
+describe('weapon accuracy for the TADS box', () => {
+  it('brightens as the range suits the weapon', async () => {
+    const { weaponAccuracy } = await import('./combat');
+    expect(weaponAccuracy('cannon', 500, 0, false)).toBe(3);
+    expect(weaponAccuracy('cannon', 1000, 0, false)).toBe(2);
+    expect(weaponAccuracy('cannon', 1400, 0, false)).toBe(1);
+    expect(weaponAccuracy('cannon', 1600, 0, false)).toBe(0);
+    expect(weaponAccuracy('cannon', 500, 1.5, false)).toBeLessThan(3);
+    expect(weaponAccuracy('rockets', 500, 0, false)).toBe(3);
+    expect(weaponAccuracy('rockets', 1900, 0, false)).toBe(0);
+    expect(weaponAccuracy('rockets', 500, 0.5, false)).toBe(0);
+    expect(weaponAccuracy('hellfire', 200, 0, false)).toBe(0);
+    expect(weaponAccuracy('hellfire', 3000, 0, false)).toBe(3);
+    expect(weaponAccuracy('sidewinder', 3000, 0, false)).toBe(0);
+    expect(weaponAccuracy('sidewinder', 3000, 0, true)).toBe(3);
+  });
+});

@@ -1,0 +1,83 @@
+// Mission score. The manual gives no formula, so these are our numbers (PLAN.md section 9):
+//
+//   points   = (primary 1000 + secondary 600 + target values) x risk x time x survival
+//   risk     = duty style x reality, 0.5 (very low) to 2.0 (ultimate)
+//   time     = 1.0 up to 20 minutes, then 3% less per minute, never below 0.5
+//   survival = landed at a friendly base 1.0, elsewhere 0.7, crashed 0.4
+//
+// Achieving neither objective rates a poor mission whatever else was destroyed.
+// Each of our own units destroyed costs FRIENDLY_PENALTY points.
+
+import type { EnemyLine } from './mission';
+import type { UnitKind } from './units';
+
+export type Style = 'regular' | 'volunteer' | 'hazardous';
+export const STYLE_NAMES: Record<Style, string> = { regular: 'REGULAR', volunteer: 'VOLUNTEER', hazardous: 'VOLUNTEER HAZARDOUS' };
+
+export const TARGET_VALUE: Record<UnitKind, number> = {
+  tank: 100, bmp: 80, btr: 70, zsu: 120, sa9: 140, truck: 40, infantry: 50, bunker: 90, hind: 300, vulcan: 0,
+};
+
+/** Points off for each of our own units destroyed. */
+export const FRIENDLY_PENALTY = 300;
+
+export interface RiskInput {
+  style: Style;
+  realisticFlight: boolean;
+  realisticLanding: boolean;
+  line: EnemyLine;
+  /** Night missions pay more. */
+  night?: boolean;
+}
+
+export function riskFactor(r: RiskInput): number {
+  const style = { regular: 0.8, volunteer: 1.0, hazardous: 1.25 }[r.style];
+  const line = { 1: 1.3, 2: 1.15, 3: 1.0 }[r.line];
+  const v = style * (r.realisticFlight ? 1.2 : 1) * (r.realisticLanding ? 1.1 : 1) * line * (r.night ? 1.2 : 1);
+  return Math.min(2, Math.max(0.5, Math.round(v * 100) / 100));
+}
+
+export function riskName(f: number): string {
+  return f < 0.75 ? 'VERY LOW' : f < 1 ? 'LOW' : f < 1.3 ? 'MEDIUM' : f < 1.7 ? 'HIGH' : 'ULTIMATE';
+}
+
+export type Ending = 'base' | 'field' | 'crash' | 'abort';
+
+export interface Outcome {
+  primary: boolean;
+  secondary: boolean;
+  /** Enemy units destroyed. */
+  kills: UnitKind[];
+  /** Seconds from start to the end of the flight. */
+  elapsed: number;
+  ending: Ending;
+  risk: number;
+  /** Our own units destroyed. */
+  friendlyKills?: number;
+}
+
+export interface Score {
+  objectives: number;
+  targets: number;
+  timeFactor: number;
+  survival: number;
+  total: number;
+  rating: 'OUTSTANDING' | 'GOOD' | 'POOR';
+}
+
+export function timeFactor(seconds: number): number {
+  const over = Math.max(0, seconds / 60 - 20);
+  return Math.max(0.5, 1 - 0.03 * over);
+}
+
+export function scoreMission(o: Outcome): Score {
+  const objectives = (o.primary ? 1000 : 0) + (o.secondary ? 600 : 0);
+  const targets = o.kills.reduce((s, k) => s + TARGET_VALUE[k], 0) - FRIENDLY_PENALTY * (o.friendlyKills ?? 0);
+  const tf = timeFactor(o.elapsed);
+  const survival = o.ending === 'base' ? 1 : o.ending === 'crash' ? 0.4 : 0.7;
+  const rating = o.primary && o.secondary ? 'OUTSTANDING' : o.primary || o.secondary ? 'GOOD' : 'POOR';
+  // a poor mission earns half credit for whatever was destroyed
+  const base = (objectives + targets) * (rating === 'POOR' ? 0.5 : 1);
+  const total = o.ending === 'abort' ? 0 : Math.max(0, Math.round(base * o.risk * tf * survival));
+  return { objectives, targets, timeFactor: tf, survival, total, rating };
+}

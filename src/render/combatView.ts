@@ -1,0 +1,368 @@
+// three.js side of combat: low-poly ground units (each well under 100 triangles), their
+// wrecks, cannon tracers, rockets and missiles, explosions, dust and smoke.
+
+import * as THREE from 'three';
+import type { BlastKind, Combat } from '../sim/combat';
+import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
+import type { Look } from './world';
+
+const OLIVE = '#56602e';
+const OLIVE_DARK = '#3c4422';
+const SAND = '#8a7f5c';
+const WRECK = '#2b2824';
+const CONCRETE = '#8c8a7c';
+
+const mats = new Map<string, THREE.Material>();
+function lambert(color: string): THREE.Material {
+  let m = mats.get(color);
+  if (!m) {
+    m = new THREE.MeshLambertMaterial({ color, flatShading: true });
+    // vehicles show warm on the infrared camera; wrecks soon go cold
+    m.userData.hot = color !== WRECK;
+    mats.set(color, m);
+  }
+  return m;
+}
+
+function box(w: number, h: number, l: number, color: string, x = 0, y = 0, z = 0): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), lambert(color));
+  m.position.set(x, y + h / 2, z);
+  return m;
+}
+
+/** A sloped-front hull: a box whose front top edge is pulled back. */
+function hull(w: number, h: number, l: number, slope: number, color: string, y = 0): THREE.Mesh {
+  const g = new THREE.BoxGeometry(w, h, l);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getY(i) > 0 && p.getZ(i) < 0) p.setZ(i, p.getZ(i) + slope);
+  }
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, lambert(color));
+  m.position.y = y + h / 2;
+  return m;
+}
+
+function barrel(length: number, r: number, color: string, x: number, y: number, z: number, elev = 0): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, length, 5), lambert(color));
+  m.rotation.x = Math.PI / 2 - elev;
+  m.position.set(x, y, z - (length / 2) * Math.cos(elev));
+  m.position.y += (length / 2) * Math.sin(elev);
+  return m;
+}
+
+/** Model for one unit kind, nose towards -z (north at heading 0). */
+function model(kind: UnitKind): THREE.Group {
+  const g = new THREE.Group();
+  switch (kind) {
+    case 'tank':
+      g.add(hull(3.6, 1.2, 7, 1.2, OLIVE, 0.4), box(3.9, 0.7, 6.6, OLIVE_DARK, 0, 0));
+      g.add(box(2.6, 0.9, 3, OLIVE, 0, 1.6, 0.4), barrel(5, 0.12, OLIVE_DARK, 0, 2.05, -1.1));
+      break;
+    case 'bmp':
+      g.add(hull(3.1, 1.6, 6.6, 1.8, OLIVE, 0.4), box(3.2, 0.5, 6.2, OLIVE_DARK));
+      g.add(box(1.4, 0.6, 1.4, OLIVE_DARK, 0, 2, 0), barrel(2.4, 0.08, OLIVE_DARK, 0, 2.3, -0.7));
+      break;
+    case 'btr':
+      g.add(hull(2.8, 1.8, 7.4, 1.6, OLIVE, 0.7));
+      for (const z of [-2.6, -0.9, 0.9, 2.6]) for (const x of [-1.45, 1.45]) g.add(box(0.4, 1, 1, '#222', x, 0, z));
+      g.add(box(0.9, 0.5, 0.9, OLIVE_DARK, 0, 2.5, -1));
+      break;
+    case 'vulcan':
+      g.add(hull(2.7, 1.5, 4.9, 1.4, '#4a5636', 0.6), box(2.8, 0.4, 4.6, '#2e3422'));
+      g.add(box(1.6, 0.8, 1.6, '#4a5636', 0, 1.9, 0.6));
+      for (const x of [-0.15, 0.15]) g.add(barrel(2.2, 0.07, '#222', x, 2.5, -0.4, 0.4));
+      break;
+    case 'zsu':
+      g.add(hull(3.1, 1.2, 6.4, 1, OLIVE, 0.4), box(3.2, 0.5, 6, OLIVE_DARK));
+      g.add(box(2.8, 1.1, 2.8, OLIVE, 0, 1.6, 0.2), box(1.4, 0.6, 0.8, '#304030', 0, 2.7, 1.2));
+      for (const x of [-0.9, -0.5, 0.5, 0.9]) g.add(barrel(2.4, 0.06, '#222', x, 2.3, -1.1, 0.5));
+      break;
+    case 'sa9':
+      g.add(hull(2.6, 1.6, 6.8, 1.6, OLIVE, 0.7));
+      for (const x of [-1.3, 1.3]) for (const z of [-2.2, -0.7, 0.7, 2.2]) g.add(box(0.3, 0.9, 0.9, '#222', x, 0, z));
+      g.add(box(0.5, 0.5, 0.5, OLIVE_DARK, 0, 2.3, 0.4));
+      for (const x of [-0.9, -0.5, 0.5, 0.9]) g.add(barrel(2, 0.14, '#c8c8b8', x, 3, 0.8, 0.35));
+      break;
+    case 'truck':
+      g.add(box(2.3, 1.7, 2, OLIVE, 0, 0.6, -2.4), box(2.4, 2, 4.4, SAND, 0, 0.8, 0.9));
+      for (const z of [-2.4, 0, 2]) for (const x of [-1.1, 1.1]) g.add(box(0.35, 0.9, 0.9, '#222', x, 0, z));
+      break;
+    case 'infantry':
+      // a squad: small figures in a loose line, plus a dug-in position
+      for (let i = 0; i < 6; i++) {
+        const x = (i - 2.5) * 1.6, z = (i % 2) * 1.2;
+        g.add(box(0.5, 1.7, 0.4, OLIVE_DARK, x, 0, z), box(0.35, 0.3, 0.35, '#4a4a34', x, 1.7, z));
+      }
+      g.add(box(7, 0.4, 0.8, SAND, 0, 0, 2.6));
+      break;
+    case 'hind': {
+      // Mi-24: long fuselage, stepped double canopy, stub wings with pods, tail boom and fin
+      const HIND = '#4f5a3a', HIND_DARK = '#353d26', GLASS = '#203040';
+      g.add(hull(2.2, 2.4, 9, 2.4, HIND, 0.6));
+      g.add(box(1.4, 1, 2, GLASS, 0, 2.3, -3.6), box(1.5, 1, 1.8, GLASS, 0, 2.6, -1.6));
+      g.add(box(6.4, 0.25, 1.4, HIND_DARK, 0, 1.6, 0.6));
+      for (const x of [-2.8, 2.8]) g.add(barrel(1.8, 0.3, HIND_DARK, x, 1.3, 1.4));
+      const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.7, 8, 5), lambert(HIND));
+      boom.rotation.x = Math.PI / 2;
+      boom.position.set(0, 2.1, 8);
+      g.add(boom, box(0.3, 2.6, 1.6, HIND, 0, 1.6, 11.6));
+      const rotor = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 8.6, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
+      rotor.position.y = 3.6;
+      rotor.name = 'rotor';
+      g.add(rotor);
+      break;
+    }
+    case 'bunker': {
+      const geo = new THREE.CylinderGeometry(3.2, 5, 2.2, 6);
+      const m = new THREE.Mesh(geo, lambert(CONCRETE));
+      m.position.y = 1.1;
+      g.add(m, box(3, 0.4, 0.6, '#151515', 0, 1.2, -3.7));
+      break;
+    }
+  }
+  return g;
+}
+
+function wreckify(g: THREE.Group, u: Unit) {
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.material = lambert(WRECK);
+  });
+  g.scale.y = UNIT_TYPES[u.kind].armor === 'soft' ? 0.25 : 0.55;
+  g.rotation.z = 0.08;
+}
+
+// ---------------------------------------------------------------- effects
+
+/** Motor glow radius per metre of distance (about a pixel and a half across), and its least. */
+const GLOW_SIZE = 0.0035;
+const GLOW_MIN = 0.3;
+const tmp = new THREE.Vector3();
+const DARK_BY_NIGHT = new Set<BlastKind>(['smoke', 'trail', 'dust', 'dud', 'chaff']);
+
+const BLAST_STYLE: Record<BlastKind, { color: string; end: string; from: number; to: number; rise: number; opacity: number }> = {
+  spark: { color: '#fff2a0', end: '#ffb040', from: 0.4, to: 1.2, rise: 0, opacity: 1 },
+  dust: { color: '#a89068', end: '#c8b090', from: 0.6, to: 3, rise: 1, opacity: 0.8 },
+  rocket: { color: '#ffd060', end: '#404040', from: 2, to: 9, rise: 3, opacity: 0.95 },
+  hellfire: { color: '#ffe080', end: '#383838', from: 3, to: 12, rise: 4, opacity: 0.95 },
+  kill: { color: '#ffb030', end: '#202020', from: 4, to: 16, rise: 10, opacity: 0.95 },
+  // motor smoke, laid every few hundredths of a second so the puffs join into a thin line that
+  // slowly spreads and thins out
+  smoke: { color: '#f0f0f0', end: '#b8b8b8', from: 0.3, to: 1.5, rise: 0.3, opacity: 0.45 },
+  // an enemy missile's motor smoke: thick and slow to clear, so you can see where it came from
+  trail: { color: '#f4f4f4', end: '#a8a8a8', from: 0.5, to: 2.8, rise: 0.8, opacity: 0.55 },
+  dud: { color: '#a89068', end: '#808080', from: 1, to: 3, rise: 0.5, opacity: 0.7 },
+  flare: { color: '#ffffff', end: '#ffd060', from: 0.8, to: 0.5, rise: -14, opacity: 1 },
+  chaff: { color: '#c8ccd0', end: '#9aa0a6', from: 2, to: 9, rise: -4, opacity: 0.35 },
+};
+
+class Pool<T extends THREE.Object3D> {
+  private items: T[] = [];
+  private used = 0;
+  constructor(private parent: THREE.Object3D, private make: () => T) {}
+  begin() {
+    this.used = 0;
+  }
+  next(): T {
+    let o = this.items[this.used];
+    if (!o) {
+      o = this.make();
+      this.items.push(o);
+      this.parent.add(o);
+    }
+    this.used++;
+    o.visible = true;
+    return o;
+  }
+  end() {
+    for (let i = this.used; i < this.items.length; i++) this.items[i].visible = false;
+  }
+}
+
+export class CombatView {
+  readonly group = new THREE.Group();
+  /** Smoke, dust and fire, hidden on the infrared camera. */
+  private effects = new THREE.Group();
+  private look: Look = 'day';
+
+  /** Lighting the world view is drawn in (WorldView.setLook). */
+  setLook(look: Look) {
+    this.look = look;
+    this.effects.visible = look !== 'flir';
+  }
+  private unitMeshes: THREE.Group[] = [];
+  private wrecked: boolean[] = [];
+  private tracers: Pool<THREE.Mesh>;
+  private missiles: Pool<THREE.Mesh>;
+  private blasts: Pool<THREE.Mesh>;
+  private enemyTracers: Pool<THREE.Mesh>;
+  private enemyMissiles: Pool<THREE.Mesh>;
+  private burning: Pool<THREE.Mesh>;
+  private flames: Pool<THREE.Mesh>;
+  private hellfires: Pool<THREE.Group>;
+  private hellGlow: Pool<THREE.Mesh>;
+
+  constructor(scene: THREE.Scene) {
+    scene.add(this.group);
+    const tracerGeo = new THREE.BoxGeometry(0.25, 0.25, 7);
+    this.group.add(this.effects);
+    const tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe680' });
+    tracerMat.userData.glow = true;
+    this.tracers = new Pool(this.group, () => new THREE.Mesh(tracerGeo, tracerMat));
+    const missileGeo = new THREE.BoxGeometry(0.35, 0.35, 2);
+    const missileMat = new THREE.MeshBasicMaterial({ color: '#f4f4f0' });
+    this.missiles = new Pool(this.group, () => new THREE.Mesh(missileGeo, missileMat));
+    // Hellfire: a body with cross fins, so its tumble off the rail shows
+    const finGeo = new THREE.BoxGeometry(0.9, 0.06, 0.35);
+    const hellMat = new THREE.MeshBasicMaterial({ color: '#d8dcd0' });
+    const finMat = new THREE.MeshBasicMaterial({ color: '#8a9080' });
+    const hellGeo = new THREE.BoxGeometry(0.3, 0.3, 1.7);
+    this.hellfires = new Pool(this.group, () => {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(hellGeo, hellMat));
+      for (const [z, rot] of [[-0.65, 0], [-0.65, Math.PI / 2], [0.45, 0], [0.45, Math.PI / 2]]) {
+        const f = new THREE.Mesh(finGeo, finMat);
+        f.position.z = z;
+        f.rotation.z = rot;
+        g.add(f);
+      }
+      return g;
+    });
+    const enemyTracerMat = new THREE.MeshBasicMaterial({ color: '#ff7040' });
+    enemyTracerMat.userData.glow = true;
+    this.enemyTracers = new Pool(this.group, () => new THREE.Mesh(tracerGeo, enemyTracerMat));
+    this.enemyMissiles = new Pool(this.group, () => new THREE.Mesh(missileGeo, missileMat));
+    const blastGeo = new THREE.IcosahedronGeometry(1, 0);
+    const glowing = (p: THREE.MeshBasicMaterialParameters) => {
+      const m = new THREE.MeshBasicMaterial(p);
+      m.userData.glow = true;
+      return () => new THREE.Mesh(blastGeo, m);
+    };
+    this.blasts = new Pool(this.effects, () => {
+      const m = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
+      m.userData.glow = true;
+      return new THREE.Mesh(blastGeo, m);
+    });
+    this.flames = new Pool(this.group, glowing({ color: '#fff4c0' }));
+    this.hellGlow = new Pool(this.group, glowing({ color: '#ffd84a' }));
+    this.burning = new Pool(this.effects, () => {
+      const m = new THREE.MeshBasicMaterial({ color: '#303030', transparent: true, opacity: 0.45, depthWrite: false });
+      m.userData.glow = true;
+      return new THREE.Mesh(blastGeo, m);
+    });
+  }
+
+  /** Replace all unit models (new flight). */
+  setUnits(units: Unit[]) {
+    for (const m of this.unitMeshes) this.group.remove(m);
+    this.unitMeshes = units.map((u) => {
+      const g = model(u.kind);
+      g.position.set(u.x, u.y, u.z);
+      g.rotation.y = -u.heading;
+      this.group.add(g);
+      return g;
+    });
+    this.wrecked = units.map(() => false);
+  }
+
+  /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
+  sync(c: Combat, eye: THREE.Vector3) {
+    const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
+    c.units.forEach((u, i) => {
+      const m = this.unitMeshes[i];
+      if (u.air) {
+        m.position.set(u.x, u.y, u.z);
+        // nose down when attacking, tumbling when hit
+        m.rotation.set(u.air.falling ? -0.35 : u.air.mode === 'wait' ? 0 : -0.12, -u.heading, u.air.falling ? 0.4 : 0, 'YXZ');
+        const rotor = m.getObjectByName('rotor');
+        if (rotor) rotor.visible = u.alive || u.air.falling;
+      }
+      if (!u.alive && !this.wrecked[i] && !u.air?.falling) {
+        wreckify(this.unitMeshes[i], u);
+        this.wrecked[i] = true;
+      }
+    });
+
+    const look = new THREE.Vector3();
+    this.tracers.begin();
+    for (const r of c.rounds) {
+      const m = this.tracers.next();
+      m.position.set(r.p[0], r.p[1], r.p[2]);
+      m.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
+    }
+    this.tracers.end();
+
+    this.enemyTracers.begin();
+    for (const r of c.enemyRounds) {
+      const m = this.enemyTracers.next();
+      m.position.set(r.p[0], r.p[1], r.p[2]);
+      m.lookAt(look.set(r.p[0] + r.v[0], r.p[1] + r.v[1], r.p[2] + r.v[2]));
+    }
+    this.enemyTracers.end();
+
+    this.enemyMissiles.begin();
+    this.flames.begin();
+    for (const ms of c.enemyMissiles) {
+      const m = this.enemyMissiles.next();
+      m.position.set(ms.p[0], ms.p[1], ms.p[2]);
+      m.lookAt(look.set(ms.p[0] + ms.v[0], ms.p[1] + ms.v[1], ms.p[2] + ms.v[2]));
+      // the motor's flame, bright enough to pick out against the ground
+      const f = this.flames.next();
+      f.scale.setScalar(glow(ms.p[0], ms.p[1], ms.p[2]) * (1 + 0.3 * Math.sin(c.time * 60 + ms.p[0])));
+      f.position.set(ms.p[0], ms.p[1], ms.p[2]);
+    }
+    this.enemyMissiles.end();
+
+    this.missiles.begin();
+    this.hellfires.begin();
+    this.hellGlow.begin();
+    for (const ms of c.missiles) {
+      const m = ms.kind === 'hellfire' ? this.hellfires.next() : this.missiles.next();
+      m.position.set(ms.p[0], ms.p[1], ms.p[2]);
+      m.lookAt(look.set(ms.p[0] + ms.v[0], ms.p[1] + ms.v[1], ms.p[2] + ms.v[2]));
+      if (ms.kind === 'hellfire') {
+        // the motor's glow, the big yellow light you follow along the arc
+        const f = this.hellGlow.next();
+        f.scale.setScalar(glow(ms.p[0], ms.p[1], ms.p[2]) * (1 + 0.25 * Math.sin(c.time * 50 + ms.p[2])));
+        f.position.set(ms.p[0] - ms.v[0] * 0.004, ms.p[1] - ms.v[1] * 0.004, ms.p[2] - ms.v[2] * 0.004);
+      }
+    }
+    this.missiles.end();
+    this.hellfires.end();
+    this.hellGlow.end();
+    this.flames.end();
+
+    this.blasts.begin();
+    const col = new THREE.Color();
+    const end = new THREE.Color();
+    for (const b of c.blasts) {
+      const s = BLAST_STYLE[b.kind];
+      const t = b.age / b.life;
+      const m = this.blasts.next();
+      const size = s.from + (s.to - s.from) * Math.sqrt(t);
+      m.scale.setScalar(size);
+      m.position.set(b.p[0], b.p[1] + s.rise * t + size * 0.4, b.p[2]);
+      m.rotation.set(b.p[0], b.p[2], t);
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.color.copy(col.set(s.color).lerp(end.set(s.end), Math.min(1, t * 1.6)));
+      // by night only fire shows; smoke and dust are faint shapes in the moonlight
+      if (this.look === 'night' && DARK_BY_NIGHT.has(b.kind)) mat.color.multiplyScalar(0.05);
+      mat.opacity = s.opacity * (1 - t * t);
+    }
+    this.blasts.end();
+
+    // wrecks keep smoking: a few puffs rising from each, cycling with time
+    this.burning.begin();
+    c.units.forEach((u) => {
+      if (u.alive || u.air?.falling) return;
+      for (let k = 0; k < 3; k++) {
+        const t = (c.time * 0.25 + k / 3 + u.id * 0.37) % 1;
+        const m = this.burning.next();
+        m.scale.setScalar(1.5 + t * 5);
+        m.position.set(u.x + t * 4, u.y + 2 + t * 22, u.z + t * 2);
+        (m.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - t);
+      }
+    });
+    this.burning.end();
+  }
+}

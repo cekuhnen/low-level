@@ -1,0 +1,198 @@
+// Map drawing shared by the small cockpit screen and the full sector map.
+import { PAL } from '../render/palette';
+import type { World } from '../sim/terrain';
+import type { Unit, UnitKind } from '../sim/units';
+import type { Gfx } from './gfx';
+
+export interface MapView {
+  /** Screen rectangle. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** World point at the rectangle centre. */
+  cx: number;
+  cz: number;
+  /** Metres per logical pixel, horizontally. Vertical pixels are 1.2x taller on screen. */
+  scale: number;
+}
+
+const PIXEL_ASPECT = 1.2;
+
+export function toScreen(v: MapView, wx: number, wz: number): [number, number] {
+  return [v.x + v.w / 2 + (wx - v.cx) / v.scale, v.y + v.h / 2 + (wz - v.cz) / (v.scale * PIXEL_ASPECT)];
+}
+
+export function toWorld(v: MapView, sx: number, sy: number): [number, number] {
+  return [v.cx + (sx - v.x - v.w / 2) * v.scale, v.cz + (sy - v.y - v.h / 2) * v.scale * PIXEL_ASPECT];
+}
+
+export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
+  g.clip(v.x, v.y, v.w, v.h, () => {
+    g.rect(v.x, v.y, v.w, v.h, bg);
+    const fieldCol = [PAL.fieldA, PAL.fieldB, PAL.fieldC];
+    for (const f of world.fields) {
+      const c = Math.cos(f.rot), s = Math.sin(f.rot);
+      const corners: [number, number][] = [
+        [-f.w / 2, -f.l / 2], [f.w / 2, -f.l / 2], [f.w / 2, f.l / 2], [-f.w / 2, f.l / 2],
+      ].map(([a, b]) => toScreen(v, f.cx + a * c - b * s, f.cz + a * s + b * c));
+      g.poly(corners, fieldCol[f.shade]);
+    }
+    const lw = Math.max(0.6, Math.min(2, 30 / v.scale));
+    for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.river, lw * 1.3);
+    for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
+    for (const hill of world.hills) {
+      const pts = hill.verts.map(([x, z]) => toScreen(v, x, z));
+      g.poly(pts, PAL.hill);
+      const [px, py] = toScreen(v, hill.cx, hill.cz);
+      // a darker ridge line from each corner to the peak gives the pyramid shape
+      for (const p of pts) g.line(p[0], p[1], px, py, '#a87840', 0.5);
+    }
+    for (const b of world.buildings) {
+      const [bx, by] = toScreen(v, b.x, b.z);
+      g.rect(bx - 0.75, by - 0.75, 1.5, 1.5, PAL.black);
+    }
+    for (const b of world.bases) {
+      const [x1, y1] = toScreen(v, b.x - b.w / 2, b.z - b.l / 2);
+      const [x2, y2] = toScreen(v, b.x + b.w / 2, b.z + b.l / 2);
+      g.rect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1), b.friendly ? PAL.white : PAL.red);
+      g.rect(x2 - Math.max(1, (x2 - x1) / 3), y1, Math.max(1, (x2 - x1) / 3), Math.max(1, (y2 - y1) / 3), PAL.black);
+    }
+  });
+}
+
+/** Forward bases named by their last word (ALPHA, BRAVO) under the pad. */
+export function drawBaseLabels(g: Gfx, world: World, v: MapView) {
+  for (const b of world.bases) {
+    if (!b.forward) continue;
+    const [x, y] = toScreen(v, b.x, b.z);
+    g.text(b.name.split(' ').pop() ?? '', Math.round(x), Math.round(y) + 4, PAL.white, 'small', 'center');
+  }
+}
+
+export function drawHeliMarker(g: Gfx, x: number, y: number, heading: number, color: string, size = 3) {
+  const p = (deg: number, r: number) => g.polar(x, y, r, (heading * 180) / Math.PI + deg);
+  g.poly([p(0, size + 1), p(140, size), p(220, size)], color);
+}
+
+export function drawCross(g: Gfx, x: number, y: number, r: number, color: string) {
+  g.line(x - r, y, x + r, y, color, 1);
+  g.line(x, y - r, x, y + r, color, 1);
+}
+
+// ---------------------------------------------------------------- troop symbols
+
+/** Map troop symbols as in the original manual. */
+export type TroopSymbol = 'infantry' | 'armor' | 'bunker' | 'aa' | 'sam' | 'supply';
+export interface MapTroop {
+  x: number;
+  z: number;
+  symbols: TroopSymbol[];
+  friendly: boolean;
+}
+/** Known enemy positions glow gold; our own troops are white. */
+export const TROOP_GOLD = '#f6c83c';
+
+const SYMBOL_OF: Partial<Record<UnitKind, TroopSymbol>> = {
+  infantry: 'infantry', tank: 'armor', bmp: 'armor', btr: 'armor', bunker: 'bunker',
+  zsu: 'aa', vulcan: 'aa', sa9: 'sam', truck: 'supply',
+};
+const ORDER: TroopSymbol[] = ['armor', 'infantry', 'aa', 'sam', 'bunker', 'supply'];
+
+/**
+ * One map mark per enemy group, at the middle of its surviving ground units, showing each
+ * kind of troop it still has; one per friendly unit. Helicopters are not marked.
+ */
+export function troopsFrom(units: Unit[]): MapTroop[] {
+  const out: MapTroop[] = [];
+  const groups = new Map<number, Unit[]>();
+  for (const u of units) {
+    if (!u.alive || u.air || !SYMBOL_OF[u.kind]) continue;
+    if (!u.enemy) {
+      out.push({ x: u.x, z: u.z, symbols: [SYMBOL_OF[u.kind]!], friendly: true });
+      continue;
+    }
+    const list = groups.get(u.group);
+    if (list) list.push(u);
+    else groups.set(u.group, [u]);
+  }
+  for (const list of groups.values()) {
+    const have = new Set(list.map((u) => SYMBOL_OF[u.kind]!));
+    out.push({
+      x: list.reduce((a, u) => a + u.x, 0) / list.length,
+      z: list.reduce((a, u) => a + u.z, 0) / list.length,
+      symbols: ORDER.filter((k) => have.has(k)),
+      friendly: false,
+    });
+  }
+  return out;
+}
+
+/** One symbol about 5 pixels across, centred on (x, y). */
+export function drawTroopSymbol(g: Gfx, sym: TroopSymbol, x: number, y: number, color: string) {
+  const w = 0.8;
+  switch (sym) {
+    case 'infantry':
+      g.line(x - 2.5, y - 1.6, x + 2.5, y + 1.6, color, w);
+      g.line(x - 2.5, y + 1.6, x + 2.5, y - 1.6, color, w);
+      break;
+    case 'armor':
+      g.line(x - 2.5, y, x + 2.5, y, color, w);
+      g.line(x, y - 2, x, y + 2, color, w);
+      break;
+    case 'bunker':
+      g.rect(x - 2, y - 1.2, 4, 2.4, color);
+      break;
+    case 'aa':
+      g.line(x - 2.2, y - 2, x + 1, y + 1.4, color, w);
+      g.line(x - 2.5, y + 1.4, x + 2.5, y + 1.4, color, w);
+      g.line(x + 1, y + 1.4, x + 2, y + 2.4, color, w);
+      break;
+    case 'sam':
+      g.line(x, y - 2.4, x, y + 1.6, color, w);
+      g.line(x - 2.2, y + 1.6, x + 2.2, y + 1.6, color, w);
+      break;
+    case 'supply':
+      g.circle(x, y, 2.2, undefined, color, w);
+      g.ctx.save();
+      g.ctx.beginPath();
+      g.ctx.rect(x - 3, y, 6, 3);
+      g.ctx.clip();
+      g.circle(x, y, 2.2, color);
+      g.ctx.restore();
+      break;
+  }
+}
+
+/**
+ * Troop marks with a dark outline. Enemy marks glow gold, the glow slowly breathing with
+ * `clock` (seconds).
+ */
+export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0) {
+  const ctx = g.ctx;
+  // shadow blur is in device pixels, so scale it with the canvas
+  const px = ctx.getTransform().a;
+  const pulse = 0.5 + 0.5 * Math.sin(clock * 3);
+  g.clip(v.x, v.y, v.w, v.h, () => {
+    for (const t of troops) {
+      const [cx, cy] = toScreen(v, t.x, t.z);
+      const x0 = cx - ((t.symbols.length - 1) * 6) / 2;
+      t.symbols.forEach((sym, i) => {
+        const x = x0 + i * 6;
+        drawTroopSymbol(g, sym, x + 0.6, cy + 0.6, 'rgba(0,0,0,0.7)');
+        if (t.friendly) {
+          drawTroopSymbol(g, sym, x, cy, PAL.white);
+          return;
+        }
+        ctx.save();
+        ctx.shadowColor = `rgba(255, 196, 40, ${0.75 + 0.25 * pulse})`;
+        ctx.shadowBlur = (2.5 + 2.5 * pulse) * px;
+        // two passes build the halo up
+        drawTroopSymbol(g, sym, x, cy, TROOP_GOLD);
+        drawTroopSymbol(g, sym, x, cy, TROOP_GOLD);
+        ctx.restore();
+        drawTroopSymbol(g, sym, x, cy, '#ffe48a');
+      });
+    }
+  });
+}

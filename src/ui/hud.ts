@@ -1,0 +1,328 @@
+// Head-up display symbols, Gunship 2000 style, in green over the 3D view.
+//
+// Two uses:
+// - drawHud: the full-screen view (H key). The panel is hidden, so the HUD also carries power,
+//   fuel, warnings, grid, clock and radio messages.
+// - drawCockpitHud: the same flight symbols projected into the cockpit window above the panel:
+//   heading tape, pitch ladder, gunsight, airspeed, altitude and climb rate.
+
+import { PAL } from '../render/palette';
+import { airspeedKt, torque, vsiFpm } from '../sim/flight';
+import { FT, wrapPi } from '../sim/math';
+import { gridRef } from '../sim/terrain';
+import type { Weapon } from '../sim/combat';
+import type { CockpitState, TargetMark } from './cockpit';
+import { wrapText, type FontName } from './font';
+import { Gfx, W, H } from './gfx';
+
+const HUD = '#50ff70';
+const WARN = PAL.amber;
+const MESSAGE_SECONDS = 8;
+const NOTE_SECONDS = 2.5;
+const LOCK = '#50ff70';
+const PROMPT = '#ffd060';
+const MARK = 'rgba(255,208,96,0.75)';
+const CLASSIC_WHITE = '#ffffff';
+/**
+ * The lock symbol brightens as the selected weapon's chance improves (out of reach, poor,
+ * fair, good), as the original's TADS box did.
+ */
+export const LOCK_SHADES = ['#2c6a3a', '#3a9c52', '#48d064', '#90ffa0'];
+const CLASSIC_SHADES = ['#505050', '#8c8c8c', '#c8c8c8', '#ffffff'];
+const CLASSIC_RED = '#e0482a';
+
+const SHORT: Record<Weapon, string> = { sidewinder: 'AIM-9', rockets: 'FFR', hellfire: 'HELL', cannon: 'GUN' };
+
+export interface HudState extends CockpitState {
+  /** Seconds since the last radio message arrived. */
+  messageAge: number;
+}
+
+/** Where the symbols go on screen. */
+interface HudFrame {
+  /** Line of sight (gunsight). */
+  cx: number;
+  cy: number;
+  /** Area the pitch ladder is clipped to. */
+  ladder: { x: number; y: number; w: number; h: number };
+  /** Heading tape baseline and half-width. */
+  tapeY: number;
+  tapeHalf: number;
+  /** Right edge of the airspeed box and left edge of the altitude box. */
+  speedRight: number;
+  altLeft: number;
+  /** Climb-rate caret half-height. */
+  caret: number;
+}
+
+const FULL_FRAME: HudFrame = {
+  cx: W / 2,
+  cy: H / 2,
+  ladder: { x: 60, y: 30, w: 200, h: 128 },
+  tapeY: 12,
+  tapeHalf: 60,
+  speedRight: 44,
+  altLeft: 270,
+  caret: 30,
+};
+
+/** Inside the cockpit window: between the pillars, under the top bar, above the panel. */
+function cockpitFrame(cy: number): HudFrame {
+  return {
+    cx: W / 2,
+    cy,
+    ladder: { x: 74, y: 30, w: 172, h: 82 },
+    tapeY: 25,
+    tapeHalf: 50,
+    speedRight: 98,
+    altLeft: 222,
+    caret: 20,
+  };
+}
+
+/** Text with a dark drop shadow so it reads against bright sky and ground. */
+function hudText(g: Gfx, s: string, x: number, y: number, color = HUD, font: FontName = 'big', align: 'left' | 'center' | 'right' = 'left') {
+  g.text(s, x + 1, y + 1, PAL.black, font, align);
+  g.text(s, x, y, color, font, align);
+}
+
+function hudLine(g: Gfx, x1: number, y1: number, x2: number, y2: number, color = HUD) {
+  g.line(x1 + 0.6, y1 + 0.6, x2 + 0.6, y2 + 0.6, 'rgba(0,0,0,0.6)', 1);
+  g.line(x1, y1, x2, y2, color, 1);
+}
+
+/** Flight symbols in the cockpit window (front view only). `cy` is the line of sight. */
+export function drawCockpitHud(g: Gfx, s: CockpitState, cy: number) {
+  if (s.look !== 0) return;
+  drawFlightSymbols(g, s, cockpitFrame(cy));
+}
+
+export function drawHud(g: Gfx, s: HudState) {
+  const h = s.heli;
+  const f = FULL_FRAME;
+  drawTargeting(g, s, f.cy);
+  if (s.targeting.locked) hudText(g, `${s.targeting.lockName}  ${(s.targeting.lockRange / 1000).toFixed(2)} KM`, f.cx, 160, HUD, 'small', 'center');
+  if (s.look === 0) drawFlightSymbols(g, s, f);
+  else {
+    hudText(g, s.look < 0 ? 'LEFT VIEW' : 'RIGHT VIEW', f.cx, 22, HUD, 'small', 'center');
+    drawHeadingTape(g, s, f);
+  }
+
+  // power and fuel, bottom left
+  const [tp, ts] = torque(h);
+  const trq = Math.round(((tp + ts) / 2) * 100);
+  const fuel = Math.round(((h.fuel[0] + h.fuel[1]) / (156 + 218)) * 100);
+  hudText(g, `TRQ ${trq}%`, 8, 166, trq > 95 ? WARN : HUD, 'small');
+  hudText(g, `FUEL ${fuel}%`, 8, 173, fuel < 20 ? WARN : HUD, 'small');
+  const warnings: string[] = [];
+  if (!h.engOn[0]) warnings.push('ENG 1 OFF');
+  if (!h.engOn[1]) warnings.push('ENG 2 OFF');
+  if (!h.rotorEngaged) warnings.push('ROTOR OFF');
+  warnings.forEach((w, i) => hudText(g, w, 8, 145 + i * 7, WARN, 'small'));
+
+  // position and clock, bottom right
+  const t = Math.floor(s.clock);
+  hudText(g, `GRID ${gridRef(h.x, h.z)}`, 312, 166, HUD, 'small', 'right');
+  hudText(g, `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`, 312, 173, HUD, 'small', 'right');
+
+  // radio message, bottom centre
+  if (s.messageAge < MESSAGE_SECONDS && s.message) {
+    const lines = wrapText(s.message, 36).slice(0, 2);
+    lines.forEach((l, i) => hudText(g, l, f.cx, 182 + i * 9, HUD, 'big', 'center'));
+  }
+
+  hudText(g, 'H PANEL', 312, 192, 'rgba(80,255,112,0.6)', 'small', 'right');
+
+  if (s.flash > 0) {
+    g.ctx.globalAlpha = Math.min(0.6, s.flash);
+    g.rect(0, 0, W, H, PAL.red);
+    g.ctx.globalAlpha = 1;
+  }
+}
+
+function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
+  const h = s.heli;
+  drawLadder(g, s, f);
+  drawGunsight(g, f, s.classicSight);
+  drawHeadingTape(g, s, f);
+
+  // airspeed, left of the ladder
+  const kt = airspeedKt(h, s.env);
+  g.frame(f.speedRight - 30, f.cy - 6, 30, 13, HUD);
+  hudText(g, String(Math.round(Math.abs(kt))).padStart(3, ' '), f.speedRight - 4, f.cy - 3, HUD, 'big', 'right');
+  hudText(g, kt < -2 ? 'BACK' : 'KT', f.speedRight - 15, f.cy + 9, kt < -2 ? WARN : HUD, 'small', 'center');
+
+  // selected weapon and range to the lock, under the airspeed
+  const count = s.stores[s.selected];
+  hudText(g, `${SHORT[s.selected]} ${count}`, f.speedRight - 30, f.cy + 18, count > 0 ? HUD : WARN, 'small');
+  if (s.targeting.locked) hudText(g, `R ${(s.targeting.lockRange / 1000).toFixed(1)}`, f.speedRight - 30, f.cy + 25, HUD, 'small');
+
+  // altitude and climb rate, right of the ladder
+  const ft = Math.max(0, h.y / FT);
+  const ax = f.altLeft;
+  g.frame(ax, f.cy - 6, 38, 13, HUD);
+  hudText(g, String(Math.round(ft)), ax + 35, f.cy - 3, HUD, 'big', 'right');
+  hudText(g, 'FT', ax + 19, f.cy + 9, HUD, 'small', 'center');
+  const fpm = vsiFpm(h);
+  const sign = fpm > 50 ? '+' : fpm < -50 ? '-' : ' ';
+  hudText(g, `${sign}${Math.abs(Math.round(fpm / 10) * 10)}`, ax + 35, f.cy + 17, Math.abs(fpm) > 1500 ? WARN : HUD, 'small', 'right');
+  hudText(g, 'FPM', ax + 35, f.cy + 24, HUD, 'small', 'right');
+  // climb-rate caret beside the altitude box: +/-2000 fpm over the caret's height
+  const c = f.caret;
+  const vy = f.cy - Math.max(-c, Math.min(c, (fpm / 2000) * c));
+  hudLine(g, ax - 4, f.cy - c, ax - 4, f.cy + c);
+  hudLine(g, ax - 7, f.cy, ax - 4, f.cy);
+  g.poly([[ax - 8, vy], [ax - 12, vy - 3], [ax - 12, vy + 3]], HUD);
+}
+
+/** The 1989 sight: a thin white cross with an open centre. */
+export function drawClassicCross(g: Gfx, cx: number, cy: number) {
+  g.rect(cx - 9, cy, 6, 0.8, CLASSIC_WHITE);
+  g.rect(cx + 3.8, cy, 6, 0.8, CLASSIC_WHITE);
+  g.rect(cx, cy - 7, 0.8, 4.5, CLASSIC_WHITE);
+  g.rect(cx, cy + 3.3, 0.8, 4.5, CLASSIC_WHITE);
+}
+
+/** A box round a target, wider than tall as in the original, never smaller than the cross. */
+function classicBox(g: Gfx, m: TargetMark, color: string) {
+  const w = Math.max(11, Math.min(40, m.r * 1.6));
+  const hgt = w * 0.6;
+  g.frame(m.x - w, m.y - hgt, w * 2, hgt * 2, color, 0.8);
+}
+
+function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {
+  const t = s.targeting;
+  if (s.look === 0) drawClassicCross(g, W / 2, cy);
+  for (const m of t.marks) g.polyline([[m.x, m.y - 2], [m.x + 2, m.y], [m.x, m.y + 2], [m.x - 2, m.y], [m.x, m.y - 2]], MARK, 0.6);
+  if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, CLASSIC_WHITE, 'small', 'center');
+  if (t.lock) classicBox(g, t.lock, CLASSIC_SHADES[t.accuracy]);
+  else if (t.prompt) {
+    classicBox(g, t.prompt, CLASSIC_RED);
+    // full-screen view has no prompt line, so the word goes over the box
+    if (s.hudView && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'TARGET', t.prompt.x, t.prompt.y - Math.max(11, t.prompt.r * 1.6) * 0.6 - 8, CLASSIC_RED, 'small', 'center');
+  }
+  if (t.noteAge < NOTE_SECONDS && t.note) hudText(g, t.note, W / 2, cy + 30, PROMPT, 'small', 'center');
+  if (s.warnings.missile && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'MISSILE', W / 2, cy + 38, PAL.red, 'big', 'center');
+}
+
+function drawGunsight(g: Gfx, f: HudFrame, classic = false) {
+  const { cx, cy } = f;
+  if (classic) return; // drawn with the targeting symbols
+  hudLine(g, cx - 10, cy, cx - 4, cy);
+  hudLine(g, cx + 4, cy, cx + 10, cy);
+  hudLine(g, cx, cy - 7, cx, cy - 3);
+  hudLine(g, cx, cy + 3, cx, cy + 7);
+}
+
+function drawHeadingTape(g: Gfx, s: CockpitState, f: HudFrame) {
+  const h = s.heli;
+  const look = (s.look * 90) | 0;
+  const hdg = ((((h.heading * 180) / Math.PI + look) % 360) + 360) % 360;
+  const { cx, tapeY: y, tapeHalf: half } = f;
+  const ppd = (half * 2) / 80; // 80 degrees across the tape
+  g.clip(cx - half - 6, y - 13, half * 2 + 12, 20, () => {
+    hudLine(g, cx - half, y, cx + half, y);
+    const first = Math.ceil((hdg - 40) / 5) * 5;
+    for (let d = first; d <= hdg + 40; d += 5) {
+      const x = cx + (d - hdg) * ppd;
+      const deg = ((d % 360) + 360) % 360;
+      const big = deg % 10 === 0;
+      hudLine(g, x, y, x, y - (big ? 4 : 2));
+      if (deg % 30 === 0) {
+        const label = deg === 0 ? 'N' : deg === 90 ? 'E' : deg === 180 ? 'S' : deg === 270 ? 'W' : String(deg / 10).padStart(2, '0');
+        hudText(g, label, x, y - 11, HUD, 'small', 'center');
+      }
+    }
+  });
+  // waypoint marker, held at the tape's end when off the scale
+  const brg = Math.atan2(s.insX - h.x, -(s.insZ - h.z));
+  const rel = (wrapPi(brg - h.heading - (look * Math.PI) / 180) * 180) / Math.PI;
+  const ix = cx + Math.max(-40, Math.min(40, rel)) * ppd;
+  g.poly([[ix, y + 1], [ix - 3, y + 5], [ix + 3, y + 5]], PAL.red);
+  g.poly([[cx, y + 1], [cx - 3, y + 5], [cx + 3, y + 5]], HUD);
+  hudText(g, String(Math.round(hdg) % 360).padStart(3, '0'), cx, y + 7, HUD, 'small', 'center');
+}
+
+function drawLadder(g: Gfx, s: CockpitState, f: HudFrame) {
+  const h = s.heli;
+  // same perspective as the 3D camera, so the horizon line sits on the real horizon
+  const scale = s.pxPerTan;
+  const pitchDeg = (h.pitch * 180) / Math.PI;
+  const L = f.ladder;
+  const horizon = Math.min(90, L.w / 2 - 4);
+  g.clip(L.x, L.y, L.w, L.h, () => {
+    const c = g.ctx;
+    c.save();
+    c.translate(f.cx, f.cy);
+    c.rotate(-h.roll);
+    for (let p = -30; p <= 30; p += 10) {
+      // a rung at pitch angle p sits where the world is p degrees above the nose
+      const y = Math.tan(((pitchDeg - p) * Math.PI) / 180) * scale;
+      if (p === 0) {
+        hudLine(g, -horizon, y, -14, y);
+        hudLine(g, 14, y, horizon, y);
+        continue;
+      }
+      const half = 26;
+      if (p > 0) {
+        hudLine(g, -half, y, -12, y);
+        hudLine(g, 12, y, half, y);
+        hudLine(g, -half, y, -half, y + 3);
+        hudLine(g, half, y, half, y + 3);
+      } else {
+        // dashed below the horizon
+        for (let x = 12; x < half; x += 4) {
+          hudLine(g, -x - 2, y, -x, y);
+          hudLine(g, x, y, x + 2, y);
+        }
+        hudLine(g, -half, y, -half, y - 3);
+        hudLine(g, half, y, half, y - 3);
+      }
+      hudText(g, String(Math.abs(p)), -half - 3, y - 2, HUD, 'small', 'right');
+      hudText(g, String(Math.abs(p)), half + 3, y - 2, HUD, 'small', 'left');
+    }
+    c.restore();
+  });
+}
+
+/** Corner brackets around a target. */
+function brackets(g: Gfx, m: TargetMark, color: string) {
+  const r = Math.max(4, Math.min(30, m.r));
+  const ry = r / 1.2;
+  const k = Math.max(2, r * 0.45);
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const x = m.x + sx * r, y = m.y + sy * ry;
+    hudLine(g, x, y, x - sx * k, y, color);
+    hudLine(g, x, y, x, y - sy * k / 1.2, color);
+  }
+}
+
+/**
+ * TADS symbols over the outside view, in every view and with or without the HUD:
+ * brackets on the locked target, a flashing TARGET prompt on the one under the crosshair,
+ * and short notes ("LOCK LOST", "NO HELLFIRES") under the line of sight.
+ */
+export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
+  const t = s.targeting;
+  if (s.classicSight) {
+    drawClassicTargeting(g, s, cy);
+    return;
+  }
+  for (const m of t.marks) {
+    const k = 2;
+    g.polyline([[m.x, m.y - k], [m.x + k, m.y], [m.x, m.y + k], [m.x - k, m.y], [m.x, m.y - k]], MARK, 0.6);
+  }
+  // a lock the window doesn't show: say where to look
+  if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, LOCK, 'small', 'center');
+  if (t.lock) {
+    brackets(g, t.lock, LOCK_SHADES[t.accuracy]);
+    g.circle(t.lock.x, t.lock.y, 0.8, LOCK_SHADES[t.accuracy]);
+  } else if (t.prompt) {
+    const on = Math.floor(s.clock * 4) % 2 === 0;
+    brackets(g, t.prompt, PROMPT);
+    if (on) hudText(g, 'TARGET', t.prompt.x, t.prompt.y - Math.max(4, t.prompt.r) / 1.2 - 8, PROMPT, 'small', 'center');
+  }
+  if (t.noteAge < NOTE_SECONDS && t.note) hudText(g, t.note, W / 2, cy + 30, PROMPT, 'small', 'center');
+  if (s.warnings.missile && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'MISSILE', W / 2, cy + 38, PAL.red, 'big', 'center');
+}
+

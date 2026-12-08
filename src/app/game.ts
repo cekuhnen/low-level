@@ -1,0 +1,713 @@
+// One mission's flight: start up at the home base, fly to the objectives, fight, and land
+// again. The app (app.ts) runs the screens around it and gets a report when it ends.
+
+import { FULL_SCREEN } from './display';
+import type { AppContext } from './app';
+import { WorldView } from '../render/world';
+import { baseAt, type World } from '../sim/terrain';
+import {
+  createCombat, eyePos, noseAngles, rangeTo, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
+} from '../sim/combat';
+import { THREATS, UNIT_TYPES } from '../sim/units';
+import { MFD_SCREEN } from '../ui/cockpitLayout';
+import { PIXEL_ASPECT } from '../ui/gfx';
+import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
+import { KT } from '../sim/math';
+import { dryWeight, fuelTanks, storesFor, type Loadout } from '../sim/loadout';
+import { objectiveDone, type Mission } from '../sim/mission';
+import type { Ending } from '../sim/scoring';
+import type { UnitKind } from '../sim/units';
+import { saveSettings } from './settings';
+import { SKILL } from '../sim/enemy';
+import { createDamage } from '../sim/damage';
+import {
+  answerChallenge, challengeDue, createClearance, forgetDistant, rearm, reinforce, repair, REARM_MINUTES, REPAIR_MINUTES,
+  type Clearance,
+} from '../sim/bases';
+import { clamp } from '../sim/math';
+import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
+import { drawHud } from '../ui/hud';
+import { drawChallenge, drawLanded, drawPause, drawResult, drawSectorMap, SECTOR_VIEW } from '../ui/screens';
+import { toWorld, troopsFrom } from '../ui/mapdraw';
+
+const STEP = 1 / 60;
+/** Collective lever speed in full travel per second (held, Shift held) and the smallest step for a tap. */
+const COLLECTIVE_SLOW = 0.06;
+const COLLECTIVE_FAST = 0.25;
+const COLLECTIVE_TAP = 0.008;
+/** Keys handled as single presses inside the simulation step. */
+const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyG', 'Digit8', 'Digit0']);
+const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
+/** How a flight ended, for the debrief. */
+export interface FlightReport {
+  ending: Ending;
+  primary: boolean;
+  secondary: boolean;
+  kills: UnitKind[];
+  elapsed: number;
+  hits: number;
+  friendlyKills: number;
+  lines: string[];
+  /** A training flight: shown in the debrief but not scored or recorded. */
+  training: boolean;
+  night: boolean;
+}
+
+type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed';
+
+export class Game {
+  private world: World;
+  /** Chosen on the assignment screen; fixed for the flight. */
+  readonly night: boolean;
+  readonly training: boolean;
+  private view: WorldView;
+  private env: Env;
+  private heli!: Heli;
+  private mode: Mode = 'flying';
+  private pausedFrom: Mode = 'flying';
+  private look: -1 | 0 | 1 = 0;
+  private crtMode: 'tads' | 'map' | 'msg' = 'msg';
+  private message = '';
+  private messageAt = 0;
+  private unread = false;
+  private tutorial = 0;
+  private insX = 0;
+  private insZ = 0;
+  private flash = 0;
+  private accelerated = false;
+  private endTimer = 0;
+  private resultLines: string[] = [];
+  private acc = 0;
+  private ending: Ending = 'abort';
+  private primaryDone = false;
+  private secondaryDone = false;
+  private combat!: Combat;
+  private liftoffAt = 0;
+  /** Each base's view of us: cleared, hostile, or not yet asked. */
+  private clearance: Clearance[] = [];
+  private challengeBase = -1;
+  private reply = '';
+  /** The after-landing menu: which base we are on (-1 outside any), the damage list, the last service. */
+  private landedBase = -1;
+  private inspect = false;
+  private serviceNote = '';
+  /** Off the ground since the last shut-down, so the next shut-down opens the menu. */
+  private flown = false;
+  private clock = 0;
+
+  constructor(
+    private ctx: AppContext,
+    readonly mission: Mission,
+    private loadout: Loadout,
+    private onDone: (r: FlightReport) => void,
+  ) {
+    this.world = ctx.world;
+    this.night = ctx.settings.night;
+    this.training = ctx.settings.training;
+    this.view = ctx.view;
+    // the wind blows from windFrom, so the air moves the opposite way
+    const toward = ((mission.windFrom + 180) * Math.PI) / 180;
+    const w = mission.windKt * KT;
+    this.env = { world: this.world, windX: Math.sin(toward) * w, windZ: -Math.cos(toward) * w, tempF: mission.tempF, turbulence: false };
+    this.newFlight();
+  }
+
+  private get settings() {
+    return this.ctx.settings;
+  }
+  private get display() {
+    return this.ctx.display;
+  }
+  private get input() {
+    return this.ctx.input;
+  }
+  private get sound() {
+    return this.ctx.sound;
+  }
+
+  private save() {
+    saveSettings(this.settings);
+  }
+
+  /** Units destroyed so far, enemy only. */
+  private kills(): UnitKind[] {
+    return this.combat.units.filter((u) => !u.alive && u.enemy).map((u) => u.kind);
+  }
+
+  private report(): FlightReport {
+    return {
+      ending: this.ending,
+      primary: this.primaryDone,
+      secondary: this.secondaryDone,
+      training: this.training,
+      night: this.night,
+      kills: this.kills(),
+      elapsed: this.heli.time,
+      hits: this.combat.damage.hits,
+      friendlyKills: this.combat.friendlyKills,
+      lines: this.resultLines,
+    };
+  }
+
+  private newFlight() {
+    const home = this.world.home;
+    this.heli = createHeli(home.x, home.z, 0);
+    this.heli.dryLb = dryWeight(this.loadout);
+    this.heli.fuel = fuelTanks(this.loadout);
+    this.ending = 'abort';
+    this.primaryDone = false;
+    this.secondaryDone = false;
+    this.mode = 'flying';
+    this.look = 0;
+    this.crtMode = 'msg';
+    this.tutorial = 0;
+    this.flash = 0;
+    this.accelerated = false;
+    this.endTimer = 0;
+    this.insX = this.mission.primary.x;
+    this.insZ = this.mission.primary.z;
+    this.combat = createCombat(this.world, this.mission.seed);
+    this.combat.stores = storesFor(this.loadout);
+    this.combat.skill = SKILL[this.mission.line];
+    this.combat.night = this.night;
+    this.view.combat.setUnits(this.combat.units);
+    this.clearance = createClearance(this.world);
+    this.challengeBase = -1;
+    this.flown = false;
+    this.radio('PRESS 1 AND 2 TO START ENGINES');
+  }
+
+  private radio(msg: string) {
+    this.message = msg;
+    this.messageAt = this.heli.time;
+    this.unread = this.crtMode !== 'msg' && !this.settings.hud;
+    this.sound.chirp();
+  }
+
+  // ---------------------------------------------------------------- input
+
+  private handleKeys() {
+    for (const { code, char } of this.input.takeKeys()) {
+      this.sound.start();
+      // the challenge takes typed letters, so no other key works while it is open
+      if (this.mode === 'challenge') {
+        this.challengeKey(code, char);
+        continue;
+      }
+      if (code === 'KeyO') {
+        this.settings.retro = !this.settings.retro;
+        this.display.setRetro(this.settings.retro);
+        this.save();
+        continue;
+      }
+      if (code === 'KeyH') {
+        this.settings.hud = !this.settings.hud;
+        if (this.settings.hud) this.unread = false;
+        this.save();
+        continue;
+      }
+      if (code === 'KeyU') {
+        this.settings.windowHud = !this.settings.windowHud;
+        this.save();
+        continue;
+      }
+      if (code === 'KeyV') {
+        this.settings.sound = !this.settings.sound;
+        this.sound.setEnabled(this.settings.sound);
+        this.save();
+        this.radio(this.settings.sound ? 'SOUND ON' : 'SOUND OFF. V TURNS IT ON');
+        continue;
+      }
+      if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) this.pendingEdges.push(code);
+      switch (this.mode) {
+        case 'paused':
+          if (code === 'KeyP' || code === 'Escape') this.mode = this.pausedFrom;
+          else if (code === 'KeyF') this.settings.realisticFlight = !this.settings.realisticFlight;
+          else if (code === 'KeyG') this.settings.realisticLanding = !this.settings.realisticLanding;
+          else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
+          else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
+          else if (code === 'KeyN') {
+            this.ending = 'abort';
+            this.onDone(this.report());
+            return;
+          }
+          this.save();
+          break;
+        case 'landed':
+          if (this.landedKey(code)) return;
+          break;
+        case 'ended':
+          if ((code === 'Space' || code === 'Enter') && this.endTimer > 1) {
+            this.onDone(this.report());
+            return;
+          }
+          break;
+        case 'map':
+          if (code === 'KeyM' || code === 'Escape') {
+            this.mode = 'flying';
+            this.accelerated = false;
+          } else if (code === 'KeyP') this.pause();
+          else if (code === 'Equal') this.accelerated = !this.accelerated;
+          break;
+        case 'flying':
+          if (code === 'KeyP' || code === 'Escape') this.pause();
+          else if (code === 'KeyM') this.mode = 'map';
+          else if (code === 'KeyQ') this.look = -1;
+          else if (code === 'KeyE') this.look = 1;
+          else if (code === 'KeyR') this.look = 0;
+          else if (code === 'KeyC') {
+            this.crtMode = this.crtMode === 'tads' ? 'map' : this.crtMode === 'map' ? 'msg' : 'tads';
+            if (this.crtMode === 'msg') this.unread = false;
+          }
+          break;
+      }
+    }
+    for (const [x, y] of this.input.takeClicks()) {
+      if (this.mode !== 'map') continue;
+      const v = SECTOR_VIEW;
+      if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
+      [this.insX, this.insZ] = toWorld(v, x, y);
+    }
+  }
+
+  private challengeKey(code: string, char: string | null) {
+    if (code === 'Backspace' || code === 'Delete') this.reply = this.reply.slice(0, -1);
+    else if (code === 'Enter' || code === 'Escape') {
+      const base = this.world.bases[this.challengeBase];
+      const ok = answerChallenge(this.combat, this.clearance, this.challengeBase, code === 'Escape' ? '' : this.reply, this.mission.countersign);
+      this.radio(ok ? `${base.name}: CLEARED TO LAND` : `${base.name}: WRONG COUNTERSIGN. GUNS FREE`);
+      this.mode = 'flying';
+      this.challengeBase = -1;
+    } else if (char && /^[a-zA-Z]$/.test(char) && this.reply.length < 12) this.reply += char.toUpperCase();
+  }
+
+  private get serviceable(): boolean {
+    const i = this.landedBase;
+    return i >= 0 && this.world.bases[i].friendly && this.clearance[i] !== 'hostile';
+  }
+
+  /** Keys on the after-landing menu. Returns true when the flight is handed back. */
+  private landedKey(code: string): boolean {
+    const h = this.heli;
+    const c = this.combat;
+    if (code === 'Digit1') this.inspect = !this.inspect;
+    else if (code === 'Digit2' && this.serviceable) {
+      rearm(c, h, this.loadout);
+      h.time += REARM_MINUTES * 60;
+      this.serviceNote = `REARMED AND REFUELED IN ${REARM_MINUTES} MINUTES`;
+    } else if (code === 'Digit3' && this.serviceable && c.damage.systems.some((s) => s > 0)) {
+      repair(c);
+      const back = reinforce(c, (g) => objectiveDone(c, g));
+      if (back > 0) this.view.combat.setUnits(c.units);
+      h.time += REPAIR_MINUTES * 60;
+      this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
+    } else if (code === 'Digit4' || code === 'Escape') {
+      this.mode = 'flying';
+      this.radio('PRESS 1 AND 2 TO START ENGINES');
+    } else if (code === 'Digit5') {
+      const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
+      this.ending = this.serviceable ? 'base' : 'field';
+      const landing = h.lastLanding === 'perfect' ? '* PERFECT LANDING.' : '* HARD LANDING.';
+      this.end([landing, base ? `* AT ${base.name}.` : '* OUTSIDE ANY BASE.', this.damageLine(), this.killLine()], false);
+    } else if (code === 'KeyP') this.pause();
+    return false;
+  }
+
+  private pause() {
+    this.pausedFrom = this.mode;
+    this.mode = 'paused';
+  }
+
+  // ---------------------------------------------------------------- update
+
+  update(dt: number) {
+    this.handleKeys();
+    this.flash = Math.max(0, this.flash - dt * 1.5);
+    this.clock += dt;
+    if (this.mode === 'ended') this.endTimer += dt;
+    if (this.mode === 'paused' || this.mode === 'challenge' || this.mode === 'landed') {
+      this.sound.update(null);
+      this.sound.warning(false);
+      return;
+    }
+    // the INS cursor moves with the arrows on the map
+    if (this.mode === 'map') {
+      const sp = 1500 * dt;
+      const i = this.input;
+      if (i.held('ArrowLeft')) this.insX -= sp;
+      if (i.held('ArrowRight')) this.insX += sp;
+      if (i.held('ArrowUp')) this.insZ -= sp;
+      if (i.held('ArrowDown')) this.insZ += sp;
+      this.insX = clamp(this.insX, -7200, 7200);
+      this.insZ = clamp(this.insZ, -7200, 7200);
+    }
+    const speed = this.mode === 'map' && this.accelerated ? 2 : 1;
+    this.acc += dt * speed;
+    let first = true;
+    while (this.acc >= STEP) {
+      this.acc -= STEP;
+      this.tick(first);
+      first = false;
+      // tick() may have opened the challenge or the landing menu
+      const now = this.mode as Mode;
+      if (now === 'challenge' || now === 'landed') {
+        this.acc = 0;
+        break;
+      }
+    }
+    this.sound.update(this.heli);
+    this.sound.warning(this.mode === 'flying' && this.warnings().missile);
+  }
+
+  private controls(edges: string[]) {
+    const c = noControls();
+    const i = this.input;
+    if (this.mode === 'flying') {
+      c.stickY = (i.held('ArrowUp') ? 1 : 0) - (i.held('ArrowDown') ? 1 : 0);
+      c.stickX = (i.held('ArrowRight') ? 1 : 0) - (i.held('ArrowLeft') ? 1 : 0);
+    }
+    const rate = i.shift ? COLLECTIVE_FAST : COLLECTIVE_SLOW;
+    c.collective = ((i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0)) * rate * STEP;
+    if (this.mode === 'flying') c.pedalHold = (i.held('KeyD') ? 1 : 0) - (i.held('KeyA') ? 1 : 0);
+    for (const code of edges) {
+      if (code === 'KeyA') c.pedalLeft++;
+      if (code === 'KeyD') c.pedalRight++;
+      if (code === 'KeyX') c.pedalStop = true;
+      if (code === 'Digit1') c.toggleEngine1 = true;
+      if (code === 'Digit2') c.toggleEngine2 = true;
+      if (code === 'Digit3') c.toggleRotor = true;
+      // a tap on W or S always moves the lever at least a little
+      if (code === 'KeyW') c.collective = Math.max(c.collective, COLLECTIVE_TAP);
+      if (code === 'KeyS') c.collective = Math.min(c.collective, -COLLECTIVE_TAP);
+    }
+    return c;
+  }
+
+  private pendingEdges: string[] = [];
+
+  /**
+   * Training: hits do no harm, stores and fuel never run out, and a crash just puts you
+   * back on the ground, upright and unhurt, engines running.
+   */
+  private trainingAid(h: Heli, ev: ReturnType<typeof stepHeli>) {
+    const c = this.combat;
+    const engines = [...h.engOn] as [boolean, boolean];
+    if (c.downed || c.damage.hits > 0 || c.damage.systems.some((s) => s > 0)) {
+      c.damage = createDamage();
+      c.downed = null;
+      h.engOn = engines;
+    }
+    const full = storesFor(this.loadout);
+    for (const k of Object.keys(full) as (keyof typeof full)[]) c.stores[k] = Math.max(c.stores[k], full[k]);
+    const fuel = fuelTanks(this.loadout);
+    h.fuel = [Math.max(h.fuel[0], fuel[0]), Math.max(h.fuel[1], fuel[1])];
+    if (ev.crash) {
+      ev.crash = undefined;
+      ev.touchdown = undefined;
+      h.crashed = false;
+      h.crashReason = '';
+      h.onGround = true;
+      h.pitch = 0;
+      h.roll = 0;
+      h.vx = h.vy = h.vz = 0;
+      this.flash = 0.6;
+      this.radio('TRAINING: CRASH FORGIVEN. W TO LIFT OFF');
+    }
+  }
+
+  private tick(first: boolean) {
+    if (this.mode === 'ended') return;
+    const h = this.heli;
+    const edges = first ? this.pendingEdges : [];
+    if (first) this.pendingEdges = [];
+    const c = this.controls(edges);
+    const ev = stepHeli(h, c, this.env, this.settings, STEP);
+    this.stepCombat(edges);
+    if (this.training) this.trainingAid(h, ev);
+    if (this.combat.downed) {
+      this.flash = 1;
+      this.ending = 'crash';
+      this.end(['* YOU WERE SHOT DOWN.', `* ${this.combat.downed}.`, this.killLine()], true);
+      return;
+    }
+    if (ev.crash) {
+      this.flash = 1;
+      this.ending = 'crash';
+      this.end([`* YOU CRASHED.`, `* ${ev.crash}.`, this.killLine()], true);
+      return;
+    }
+    if (ev.touchdown) {
+      const txt = ev.touchdown === 'perfect' ? 'PERFECT LANDING' : 'HARD LANDING';
+      this.radio(`${txt}. 1 AND 2 SHUT DOWN ENGINES`);
+      this.crtMode = 'msg';
+      this.unread = false;
+    }
+    if (ev.liftoff) this.flown = true;
+    if (ev.liftoff && this.tutorial < 3) {
+      this.tutorial = 3;
+      this.liftoffAt = h.time;
+      this.radio('ARROWS FLY. A D TAIL ROTOR. M FOR MAP');
+    }
+    // tutorial prompts during start-up
+    if (this.tutorial === 0 && h.eng[0] > 0.75 && h.eng[1] > 0.75) {
+      this.tutorial = 1;
+      this.radio('PRESS 3 TO ENGAGE ROTOR');
+    } else if (this.tutorial === 1 && h.rotorEngaged && h.rotor > 0.9) {
+      this.tutorial = 2;
+      this.radio('RAISE COLLECTIVE WITH W. SHIFT+W IS FAST');
+    }
+    if (this.tutorial === 3 && h.time - this.liftoffAt > 10) {
+      this.tutorial = 4;
+      const p = this.mission.primary;
+      this.radio(`PRIMARY: ${p.task} AT ${p.grid}. INS SET`);
+    }
+    // objectives
+    if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
+      this.primaryDone = true;
+      const s2 = this.mission.secondary;
+      this.radio(this.secondaryDone ? 'PRIMARY OBJECTIVE ACHIEVED. RETURN TO BASE' : `PRIMARY ACHIEVED. SECONDARY AT ${s2.grid}`);
+      if (!this.secondaryDone) {
+        this.insX = s2.x;
+        this.insZ = s2.z;
+      }
+    }
+    if (!this.secondaryDone && objectiveDone(this.combat, this.mission.secondary.group)) {
+      this.secondaryDone = true;
+      this.radio(this.primaryDone ? 'SECONDARY OBJECTIVE ACHIEVED. RETURN TO BASE' : 'SECONDARY OBJECTIVE ACHIEVED');
+    }
+    // our bases challenge us on the way in
+    forgetDistant(this.world, this.clearance, this.combat, h);
+    const due = challengeDue(this.world, this.clearance, h);
+    if (due >= 0 && (this.mode === 'flying' || this.mode === 'map')) {
+      this.challengeBase = due;
+      this.reply = '';
+      this.mode = 'challenge';
+      this.look = 0;
+      this.radio(`${this.world.bases[due].name}: HALT. ${this.mission.password}`);
+      return;
+    }
+    // on the ground, engines off and rotor stopped, after having flown: the after-landing menu
+    if (h.onGround && this.flown && !h.engOn[0] && !h.engOn[1] && h.rotor < 0.05) {
+      const base = baseAt(this.world, h.x, h.z);
+      this.landedBase = base ? this.world.bases.indexOf(base) : -1;
+      this.inspect = false;
+      this.serviceNote = '';
+      this.flown = false;
+      this.look = 0;
+      this.mode = 'landed';
+    }
+  }
+
+  private damageLine(): string {
+    const n = this.combat.damage.hits;
+    return n === 0 ? '* THE CRAFT IS UNDAMAGED.' : `* THE CRAFT TOOK ${n} DAMAGING HIT${n === 1 ? '' : 'S'}.`;
+  }
+
+  private killLine(): string {
+    const k = this.combat.kills;
+    return k === 0 ? '* NO ENEMY UNITS DESTROYED.' : `* ${k} ENEMY UNIT${k === 1 ? '' : 'S'} DESTROYED.`;
+  }
+
+  private stepCombat(edges: string[]) {
+    const flying = this.mode === 'flying';
+    const input: CombatInput = {
+      firePressed: flying && edges.includes('Space'),
+      fireHeld: flying && this.input.held('Space'),
+      nextTarget: flying && edges.includes('Tab') && !this.input.shift,
+      prevTarget: flying && edges.includes('Tab') && this.input.shift,
+      select: null,
+      look: this.look,
+    };
+    for (const e of edges) if (WEAPON_KEYS[e]) input.select = WEAPON_KEYS[e];
+    if (flying) {
+      input.chaff = edges.includes('KeyF');
+      input.flare = edges.includes('KeyG');
+      input.toggleRadarJam = edges.includes('Digit8');
+      input.toggleIrJam = edges.includes('Digit0');
+    }
+    const hitBefore = this.combat.hitAt;
+    const alertBefore = this.combat.alertAt;
+    const before = this.combat.lock;
+    const promptBefore = this.combat.candidate;
+    stepCombat(this.combat, this.heli, this.world, input, STEP);
+    // a new lock, or a new TARGET prompt, brings up the target camera
+    const c = this.combat;
+    if ((c.lock !== null && c.lock !== before) || (c.lock === null && c.candidate !== null && promptBefore === null)) {
+      this.crtMode = 'tads';
+    }
+    const h = this.heli;
+    for (const e of this.combat.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));
+    if (this.combat.hitAt !== hitBefore) this.flash = Math.max(this.flash, 0.45);
+    if (this.combat.alertAt !== alertBefore) this.radio(this.combat.alert);
+  }
+
+  /** Lamps and the missile warning. */
+  private warnings() {
+    const c = this.combat;
+    const missile = c.enemyMissiles.some((m) => !m.decoyed);
+    let radar = false;
+    let ir = missile;
+    c.units.forEach((u, i) => {
+      const t = THREATS[u.kind];
+      if (!u.alive || !t || !c.threats[i].seen || c.threats[i].track <= 0) return;
+      if (t.track === 'radar') radar = true;
+      if (t.weapon === 'sam') ir = true;
+    });
+    return { missile, radar, ir, radarJam: c.radarJam, irJam: c.irJam };
+  }
+
+  private crashed = false;
+
+  private end(lines: string[], crashed: boolean) {
+    this.resultLines = lines;
+    this.crashed = crashed;
+    this.mode = 'ended';
+    this.endTimer = 0;
+    this.look = 0;
+  }
+
+  // ---------------------------------------------------------------- render
+
+  render() {
+    const d = this.display;
+    const h = this.heli;
+    if (this.mode === 'map') {
+      d.clear3D();
+      drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
+        { ...this.mission.primary, done: this.primaryDone, name: 'PRI' },
+        { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
+      ], troopsFrom(this.combat.units));
+      return;
+    }
+    const hud = this.settings.hud;
+    // the 3D view always fills the screen; the cockpit raises the line of sight above the panel
+    const centre = hud ? 0.5 : VIEW_CENTRE_Y / FULL_SCREEN.h;
+    // side views look straight out of the side canopy
+    this.view.updateCamera(h, (this.look * Math.PI) / 2, d.aspect(FULL_SCREEN), centre);
+    // screen pixels per unit of tan(angle) above the line of sight, for HUD symbols
+    const full = 2 * Math.max(centre, 1 - centre);
+    const pxPerTan = (full * FULL_SCREEN.h) / 2 / Math.tan((this.view.camera.fov * Math.PI) / 360);
+    this.view.setLook(this.night ? 'night' : 'day');
+    this.view.combat.sync(this.combat, this.view.camera.position);
+    d.render3D(this.view.scene, this.view.camera, FULL_SCREEN);
+    const targeting = this.targeting(pxPerTan);
+    const cb = this.combat;
+    // the camera follows the lock, or else shows what Space would lock
+    const id = cb.lock ?? cb.candidate;
+    const seen = id !== null ? cb.units[id] : null;
+    if (!hud && this.look === 0 && this.crtMode === 'tads') {
+      this.view.updateTads(seen ? unitCentre(seen) : null, seen ? UNIT_TYPES[seen.kind].radius : 0, d.aspect(MFD_SCREEN));
+      // by night the target camera sees in the infrared
+      if (this.night) this.view.setLook('flir');
+      d.renderInset(this.view.scene, this.view.tads, MFD_SCREEN);
+      if (this.night) this.view.setLook('night');
+    }
+    const g = d.begin2D();
+    const state: CockpitState = {
+      heli: h,
+      env: this.env,
+      world: this.world,
+      crtMode: this.crtMode,
+      message: this.message,
+      unread: this.unread,
+      messageAge: h.time - this.messageAt,
+      insX: this.insX,
+      insZ: this.insZ,
+      look: this.look,
+      stores: this.combat.stores,
+      selected: this.combat.selected,
+      targeting,
+      flash: this.flash,
+      clock: h.time,
+      pxPerTan,
+      windowHud: this.settings.windowHud,
+      classicSight: this.settings.classicSight,
+      hudView: hud,
+      night: this.night,
+      troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
+      damage: this.combat.damage.systems,
+      threats: threatPicture(this.combat, h),
+      warnings: this.warnings(),
+    };
+    if (hud) drawHud(g, state);
+    else drawCockpit(g, state);
+    if (this.mode === 'challenge') {
+      drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
+    }
+    if (this.mode === 'landed') {
+      const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : null;
+      const c = this.combat;
+      drawLanded(g, {
+        place: base ? base.name : 'IN THE FIELD',
+        serviceable: this.serviceable,
+        refused: base !== null && !this.serviceable,
+        damaged: c.damage.systems.some((s) => s > 0),
+        inspect: this.inspect,
+        systems: c.damage.systems,
+        note: this.serviceNote,
+        fuel: Math.round(h.fuel[0] + h.fuel[1]),
+        stores: c.stores,
+        elapsed: h.time,
+      });
+    }
+    if (this.mode === 'paused') drawPause(g, { ...this.settings });
+    if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines });
+  }
+
+  /** Where the locked target and the TARGET prompt sit on screen. */
+  private targeting(pxPerTan: number): Targeting {
+    const c = this.combat;
+    const h = this.heli;
+    const mark = (id: number | null): TargetMark | null => {
+      if (id === null) return null;
+      const u = c.units[id];
+      const p = this.view.project(unitCentre(u));
+      if (!p) return null;
+      const r = (UNIT_TYPES[u.kind].radius / Math.max(1, rangeTo(h, u))) * pxPerTan * PIXEL_ASPECT + 2;
+      return { x: p[0], y: p[1], r };
+    };
+    const locked = c.lock !== null ? c.units[c.lock] : null;
+    const prompt = c.candidate !== null ? c.units[c.candidate] : null;
+    // where the lock is, off the nose: "45L", "AHEAD", "110R"
+    let lockBearing = '';
+    if (locked) {
+      const e = eyePos(h);
+      const p = unitCentre(locked);
+      const deg = Math.round((noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az * 180) / Math.PI);
+      lockBearing = Math.abs(deg) < 3 ? 'AHEAD' : `${Math.abs(deg)}${deg < 0 ? 'L' : 'R'}`;
+    }
+    // how good a shot the selected weapon has at the lock, or else at the prompt
+    const aim = locked ?? prompt;
+    let accuracy: 0 | 1 | 2 | 3 = 0;
+    if (aim) {
+      const e = eyePos(h);
+      const p = unitCentre(aim);
+      const off = noseAngles(h, [p[0] - e[0], p[1] - e[1], p[2] - e[2]]).az;
+      accuracy = weaponAccuracy(c.selected, rangeTo(h, aim), off, !!UNIT_TYPES[aim.kind].air);
+    }
+    // Easy flight: a small marker on every enemy unit in sight
+    const marks: TargetMark[] = [];
+    if (!this.settings.realisticFlight) {
+      for (const u of c.units) {
+        if (!u.alive || !u.enemy || !c.los[u.id] || u.id === c.lock || u.id === c.candidate) continue;
+        if (rangeTo(h, u) > TADS_RANGE) continue;
+        const m = mark(u.id);
+        if (m) marks.push(m);
+      }
+    }
+    return {
+      lock: mark(c.lock),
+      locked: locked !== null,
+      prompt: mark(c.candidate),
+      promptName: prompt ? UNIT_TYPES[prompt.kind].name : '',
+      lockBearing,
+      accuracy,
+      marks,
+      lockName: locked ? UNIT_TYPES[locked.kind].name : '',
+      lockRange: locked ? rangeTo(h, locked) : 0,
+      note: c.note,
+      noteAge: c.time - c.noteAt,
+      destroyedAge: c.time - c.destroyedAt,
+    };
+  }
+}

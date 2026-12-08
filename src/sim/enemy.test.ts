@@ -1,0 +1,316 @@
+import { describe, expect, it } from 'vitest';
+import { createCombat, stepCombat, type Combat, type CombatInput } from './combat';
+import { applyDamage, createDamage, engineWorks, hitHeli, SYS } from './damage';
+import { createThreatStates, decoyMissiles, SKILL, heliCentre, stepEnemies, visualRange, type EnemyMissile } from './enemy';
+import { createFlyingHeli, type Heli } from './flight';
+import { rng } from './math';
+import { generateWorld, type World } from './terrain';
+import { UNIT_TYPES, type Unit, type UnitKind } from './units';
+
+const DT = 1 / 60;
+
+function flatWorld(): World {
+  return { ...generateWorld(1986), hills: [], grid: new Map() };
+}
+
+function idle(): CombatInput {
+  return { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 };
+}
+
+function unit(id: number, kind: UnitKind, x: number, z: number): Unit {
+  const u: Unit = { id, kind, x, y: 0, z, heading: 0, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: 0 };
+  if (kind === 'hind') {
+    u.y = 15;
+    u.air = { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false };
+  }
+  return u;
+}
+
+/** Enemies at the given spots, the helicopter hovering at (0, 0) at `altitude` metres. */
+function setup(kinds: [UnitKind, number, number][], altitude: number): { c: Combat; h: Heli; world: World } {
+  const world = flatWorld();
+  const c = createCombat(world, 3);
+  c.units = kinds.map(([k, x, z], i) => unit(i, k, x, z));
+  c.los = c.units.map(() => true);
+  c.threats = createThreatStates(c.units);
+  const h = createFlyingHeli(0, 0, 0, altitude);
+  h.agl = altitude;
+  return { c, h, world };
+}
+
+function enemies(c: Combat, h: Heli, world: World, seconds: number) {
+  for (let t = 0; t < seconds; t += DT) {
+    c.time += DT;
+    c.events = [];
+    stepEnemies(c, h, world, DT);
+  }
+}
+
+describe('detection', () => {
+  it('sees a craft up high but not one hugging the ground at range', () => {
+    const { c, h, world } = setup([['zsu', 0, -2000]], 60);
+    enemies(c, h, world, 1);
+    expect(c.threats[0].seen).toBe(true);
+    h.y = 5;
+    h.agl = 5;
+    enemies(c, h, world, 0.1);
+    expect(c.threats[0].seen).toBe(false);
+  });
+
+  it('low and slow shrinks the range; firing stretches it', () => {
+    const { c, h } = setup([], 10);
+    const quiet = visualRange(c, h);
+    expect(quiet).toBeLessThan(1500);
+    c.firedAt = c.time;
+    expect(visualRange(c, h)).toBeGreaterThan(VISUAL_FULL);
+  });
+
+  it('cannot track through a hill', () => {
+    const { c, h, world } = setup([['zsu', 0, -1500]], 60);
+    c.los[0] = false;
+    enemies(c, h, world, 10);
+    expect(c.threats[0].track).toBe(0);
+    expect(c.enemyRounds.length).toBe(0);
+  });
+});
+const VISUAL_FULL = 2500;
+
+describe('enemy fire', () => {
+  it('a ZSU tracks, then fires bursts that hit a hovering craft', () => {
+    const { c, h, world } = setup([['zsu', 0, -1200]], 60);
+    enemies(c, h, world, 3);
+    expect(c.enemyRounds.length).toBe(0); // still tracking
+    enemies(c, h, world, 20);
+    expect(c.damage.hits + (c.hitAt > 0 ? 1 : 0)).toBeGreaterThan(0);
+  });
+
+  it('chaff breaks radar tracking', () => {
+    const { c, h, world } = setup([['zsu', 0, -1200]], 60);
+    enemies(c, h, world, 3);
+    expect(c.threats[0].track).toBeGreaterThan(3);
+    stepCombat(c, h, world, { ...idle(), chaff: true }, DT);
+    expect(c.threats[0].track).toBeLessThan(0.1);
+    expect(c.stores.chaff).toBe(27);
+  });
+
+  it('an infantry SAM team launches after tracking and the missile hits a sitting target', () => {
+    const { c, h, world } = setup([['infantry', 0, -1500]], 60);
+    enemies(c, h, world, 13);
+    expect(c.threats[0].ammo).toBe(1);
+    enemies(c, h, world, 6);
+    expect(c.damage.hits).toBeGreaterThan(0);
+  });
+
+  it('a decoyed missile flies on and misses', () => {
+    const { c, h, world } = setup([], 60);
+    const m: EnemyMissile = { p: [0, 60, -1500], v: [0, 0, 400], seeker: 'poor', decoyed: true, life: 10, closest: Infinity, trail: 0 };
+    m.v = [300, 0, 300]; // already pointing away from the craft
+    c.enemyMissiles.push(m);
+    enemies(c, h, world, 8);
+    expect(c.damage.hits).toBe(0);
+  });
+
+  it('flares fool most poor seekers and fewer good ones', () => {
+    const rate = (seeker: 'poor' | 'good') => {
+      const { c } = setup([], 60);
+      for (let i = 0; i < 400; i++) c.enemyMissiles.push({ p: [0, 0, 0], v: [0, 0, 1], seeker, decoyed: false, life: 9, closest: Infinity, trail: 0 });
+      decoyMissiles(c);
+      return c.enemyMissiles.filter((m) => m.decoyed).length / 400;
+    };
+    expect(rate('poor')).toBeGreaterThan(0.75);
+    expect(rate('good')).toBeLessThan(0.6);
+  });
+
+  it('a late jink can beat a missile, holding course cannot', () => {
+    const run = (jink: boolean) => {
+      const { c, h, world } = setup([], 60);
+      // missile from 900 m to the north; the craft dashes east and reverses at the last moment
+      c.enemyMissiles.push({ p: [0, 62, -900], v: [0, 0, 500], seeker: 'poor', decoyed: false, life: 10, closest: Infinity, trail: 0 });
+      h.vx = 60;
+      for (let t = 0; t < 4; t += DT) {
+        const m = c.enemyMissiles[0];
+        if (jink && m && Math.hypot(m.p[0] - h.x, m.p[2] - h.z) < 220) h.vx = -60;
+        h.x += h.vx * DT;
+        c.time += DT;
+        stepEnemies(c, h, world, DT);
+      }
+      return c.damage.hits + (c.hitAt > 0 ? 1 : 0);
+    };
+    expect(run(false)).toBeGreaterThan(0);
+    expect(run(true)).toBe(0);
+  });
+});
+
+describe('enemy line', () => {
+  it('3rd line crews do far less harm than 1st line crews', () => {
+    const world = generateWorld(1986);
+    const harm = (line: 1 | 3) => {
+      let hits = 0;
+      for (let s = 1; s <= 6; s++) {
+        const c = createCombat(world, s * 7919);
+        c.skill = SKILL[line];
+        const g = c.groups.find((x) => x.label === 'AIR DEFENSE')!;
+        const h = createFlyingHeli(g.x, g.z + 1500, 0, 30);
+        h.agl = 30;
+        for (let t = 0; t < 60; t += DT) stepCombat(c, h, world, idle(), DT);
+        hits += c.damage.hits;
+      }
+      return hits;
+    };
+    const elite = harm(1);
+    expect(elite).toBeGreaterThan(10);
+    expect(harm(3)).toBeLessThan(elite / 4);
+  });
+});
+
+describe('Hinds', () => {
+  it('wait until they see you, then attack and close in', () => {
+    const { c, h, world } = setup([['hind', 0, -4000]], 60);
+    const hind = c.units[0];
+    enemies(c, h, world, 0.5);
+    expect(hind.air!.mode).toBe('attack');
+    const start = Math.hypot(hind.x - h.x, hind.z - h.z);
+    enemies(c, h, world, 40);
+    expect(Math.hypot(hind.x - h.x, hind.z - h.z)).toBeLessThan(start - 1000);
+  });
+
+  it('cannot see you parked on the ground from far off', () => {
+    const { c, h, world } = setup([['hind', 0, -3000]], 0);
+    h.onGround = true;
+    enemies(c, h, world, 5);
+    expect(c.units[0].air!.mode).toBe('wait');
+  });
+
+  it('turns back from the air defence of our bases', () => {
+    const { c, h, world } = setup([['hind', 0, -4000]], 60);
+    const fwd = world.bases.find((b) => b.forward)!;
+    const hind = c.units[0];
+    enemies(c, h, world, 0.5);
+    expect(hind.air!.mode).toBe('attack');
+    Object.assign(h, { x: fwd.x, z: fwd.z });
+    hind.x = fwd.x;
+    hind.z = fwd.z - 3000;
+    enemies(c, h, world, 0.5);
+    expect(hind.air!.mode).toBe('return');
+    enemies(c, h, world, 30);
+    expect(c.enemyRounds.length).toBe(0);
+    expect(Math.hypot(hind.x - fwd.x, hind.z - fwd.z)).toBeGreaterThan(3000);
+  });
+
+  it('leaves you alone on and above the home base', () => {
+    const world = generateWorld(1986);
+    const home = world.home;
+    for (let seed = 1; seed <= 25; seed++) {
+      const c = createCombat(world, seed * 7919);
+      c.skill = SKILL[1]; // first line crews, the best
+      const h = createFlyingHeli(home.x, home.z, 0, 40);
+      for (let t = 0; t < 60; t += DT) stepCombat(c, h, world, idle(), DT);
+      expect(c.enemyRounds.length + c.enemyMissiles.length, `seed ${seed}`).toBe(0);
+      expect(c.hitAt, `seed ${seed}`).toBeLessThan(0);
+    }
+  });
+
+  it('a Sidewinder brings one down', () => {
+    const { c, h, world } = setup([['hind', 0, -2500]], 40);
+    const hind = c.units[0];
+    hind.y = 40;
+    h.pitch = 0;
+    stepCombat(c, h, world, { ...idle(), select: 'sidewinder', nextTarget: true }, DT);
+    expect(c.lock).toBe(0);
+    stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true }, DT);
+    expect(c.stores.sidewinder).toBe(1);
+    for (let t = 0; t < 8 && hind.alive; t += DT) stepCombat(c, h, world, idle(), DT);
+    expect(hind.alive).toBe(false);
+    expect(hind.air!.falling || hind.y <= 0.1).toBe(true);
+  });
+});
+
+describe('damage', () => {
+  it('gun hits are often absorbed', () => {
+    const d = createDamage();
+    const rand = rng(5);
+    let damaging = 0;
+    for (let i = 0; i < 200; i++) if (hitHeli({ ...createDamage(), systems: [...d.systems] }, 'gun', rand).length) damaging++;
+    expect(damaging).toBeGreaterThan(70);
+    expect(damaging).toBeLessThan(130);
+  });
+
+  it('four damaging hits cost all power', () => {
+    const d = createDamage();
+    const rand = rng(9);
+    while (d.hits < 4) hitHeli(d, 'missile', rand);
+    expect(d.powerLost).toBe(true);
+    const h = createFlyingHeli(0, 0, 0, 100);
+    applyDamage(d, h, 0, DT);
+    expect(h.engOn).toEqual([false, false]);
+  });
+
+  it('a damaged engine shuts down', () => {
+    const d = createDamage();
+    d.systems[SYS.portEngine] = 1;
+    expect(engineWorks(d, 0)).toBe(false);
+    expect(engineWorks(d, 1)).toBe(true);
+    const h = createFlyingHeli(0, 0, 0, 100);
+    applyDamage(d, h, 0, DT);
+    expect(h.engOn).toEqual([false, true]);
+  });
+
+  it('losing the main rotor in the air is fatal', () => {
+    const d = createDamage();
+    d.systems[SYS.mainRotor] = 2;
+    const h = createFlyingHeli(0, 0, 0, 100);
+    expect(applyDamage(d, h, 0, DT)).toMatch(/MAIN ROTOR/);
+  });
+
+  it('a destroyed tail rotor spins the craft', () => {
+    const d = createDamage();
+    d.systems[SYS.tailRotor] = 2;
+    const h = createFlyingHeli(0, 0, 0, 100);
+    for (let i = 0; i < 60; i++) applyDamage(d, h, i * DT, DT);
+    expect(h.heading).toBeGreaterThan(1);
+  });
+
+  it('a leaking tank loses fuel', () => {
+    const d = createDamage();
+    d.systems[SYS.fwdFuel] = 1;
+    const h = createFlyingHeli(0, 0, 0, 100);
+    const before = h.fuel[0];
+    for (let i = 0; i < 600; i++) applyDamage(d, h, i * DT, DT);
+    expect(h.fuel[0]).toBeLessThan(before - 5);
+  });
+
+  it('enemy fire never hits the craft from inside it', () => {
+    const { h } = setup([], 60);
+    expect(heliCentre(h)[1]).toBeCloseTo(h.y + 2);
+  });
+});
+
+describe('missile launch warning', () => {
+  it('calls the launch on the radio with a clock bearing and range', () => {
+    const world: World = { ...generateWorld(1986), hills: [], grid: new Map() };
+    const c = createCombat(world, 7);
+    c.units = [{ id: 0, kind: 'sa9', x: 2000, y: 0, z: 0, heading: 0, hp: 6, alive: true, enemy: true, group: 0 }];
+    c.los = [true];
+    c.threats = createThreatStates(c.units);
+    const h = createFlyingHeli(0, 0, 0, 80, 100);
+    for (let t = 0; t < 30 && c.enemyMissiles.length === 0; t += DT) {
+      h.x = 0; h.z = 0; h.agl = 80;
+      stepCombat(c, h, world, { firePressed: false, fireHeld: false, nextTarget: false, select: null, look: 0 }, DT);
+    }
+    expect(c.enemyMissiles.length).toBe(1);
+    expect(c.alert).toMatch(/^MISSILE LAUNCH 3 O'CLOCK 2\.0 KM/);
+  });
+});
+
+describe('night', () => {
+  it('enemy eyes reach well under half as far by night', () => {
+    const world: World = { ...generateWorld(1986), hills: [], grid: new Map() };
+    const c = createCombat(world, 7);
+    const h = createFlyingHeli(0, 0, 0, 80, 60);
+    h.agl = 80;
+    const day = visualRange(c, h);
+    c.night = true;
+    expect(visualRange(c, h)).toBeCloseTo(day * 0.4);
+    expect(visualRange(c, h)).toBeLessThanOrEqual(1000);
+  });
+});

@@ -1,0 +1,361 @@
+// Combat, the enemy's side: finding the helicopter, tracking it, and shooting.
+//
+// Detection: a unit sees you only with a clear line of sight and inside its visual range.
+// That range shrinks when you are low and slow (2.5 km at best, about 1 km in a low hover),
+// grows for a few seconds after you fire and while you jam, and ground clutter hides a craft
+// below 12 m beyond 1.2 km.
+// Tracking: seconds of continuous sight (see THREATS). Radar tracking is faster; chaff and the
+// radar jammer break it, leaving the slower optical backup. Losing sight decays the track.
+// Firing: guns spray bursts with lead (worse against a fast mover); SAMs launch IR missiles
+// that pursue with a limited turn rate, so a hard jink can beat them. Flares and the IR
+// jammer fool seekers by quality; a fooled missile flies on straight.
+// Hinds wait until they see you, charge, fire forward, overshoot and come round again.
+// The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
+
+import type { Combat, Vec3 } from './combat';
+import type { Heli } from './flight';
+import { hitHeli, SYS, SYSTEMS } from './damage';
+import { clamp, G, KT } from './math';
+import { terrainHeight, type World } from './terrain';
+import { THREATS, UNIT_TYPES, type Seeker, type Unit } from './units';
+import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
+
+/**
+ * How good the enemy crews are, by the line set on the assignment screen. Each number
+ * scales a base value: tracking time, gun scatter, time between bursts and launches, how
+ * far they see, and how hard their missiles can turn.
+ */
+export interface Skill {
+  track: number;
+  spread: number;
+  reload: number;
+  sight: number;
+  turn: number;
+}
+
+/** Plain values, for tests and as the scale's reference. */
+export const BASE_SKILL: Skill = { track: 1, spread: 1, reload: 1, sight: 1, turn: 1 };
+
+/** 3rd line reservists are slow, see poorly and shoot wide; 1st line crews are the real thing. */
+export const SKILL: Record<1 | 2 | 3, Skill> = {
+  1: { track: 0.85, spread: 1, reload: 1, sight: 1, turn: 1 },
+  2: { track: 1.45, spread: 1.85, reload: 1.6, sight: 0.9, turn: 0.8 },
+  3: { track: 1.8, spread: 2.4, reload: 1.9, sight: 0.8, turn: 0.7 },
+};
+
+export const VISUAL_RANGE = 2500;
+/** By night the eye reaches 1 km instead of 2.5 (PLAN.md section 6). */
+export const NIGHT_EYES = 0.4;
+const CLUTTER_AGL = 12;
+const CLUTTER_RANGE = 1200;
+const HELI_RADIUS = 5;
+const ROUND_SPEED = 1000;
+const BURST = 10;
+// Shoulder and vehicle IR SAMs (SA-7, SA-9) fly at about Mach 1.2. Slower than the real
+// thing would be to the second, but a SAM from 3 km still gives you some ten seconds to turn
+// across its path, dive into cover or drop a flare.
+const MISSILE_SPEED = 360;
+const MISSILE_ACCEL = 160;
+const MISSILE_TURN = 0.55; // rad/s
+const MISSILE_FUSE = 10;
+const MISSILE_LIFE = 16;
+const HIND_SPEED = 72;
+const HIND_TURN = 0.3;
+const HIND_SIGHT = 5000;
+/** Hinds see farther than ground crews (they are up high), but by the same rules. */
+const HIND_EYES = 1.8;
+/** Our bases' air defence: Hinds won't come within this distance of a friendly base. */
+export const BASE_COVER = 2500;
+
+/** Chance a seeker takes the flare / is fooled by the IR jammer at launch. */
+export const FLARE_DECOY: Record<Seeker, number> = { poor: 0.85, fair: 0.65, good: 0.45 };
+export const IR_JAM: Record<Seeker, number> = { poor: 0.6, fair: 0.35, good: 0.2 };
+
+export interface ThreatState {
+  track: number;
+  cool: number;
+  ammo: number;
+  burst: number;
+  seen: boolean;
+}
+
+export interface EnemyMissile {
+  p: Vec3;
+  v: Vec3;
+  seeker: Seeker;
+  decoyed: boolean;
+  life: number;
+  closest: number;
+  trail: number;
+}
+
+export function createThreatStates(units: Unit[]): ThreatState[] {
+  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, burst: 0, seen: false }));
+}
+
+export function heliCentre(h: Heli): Vec3 {
+  return [h.x, h.y + 2, h.z];
+}
+
+/** Does a jammer work this moment? A damaged aft avionics bay makes it unreliable. */
+export function jammerWorks(c: Combat): boolean {
+  const s = c.damage.systems[SYS.aftAvionics];
+  return s === 0 || (s === 1 && c.rand() < 0.5);
+}
+
+/** How far enemy eyes reach right now, metres. */
+export function visualRange(c: Combat, h: Heli): number {
+  const kt = Math.hypot(h.vx, h.vz) / KT;
+  let vis = 0.4 + 0.6 * Math.max(clamp(h.agl / 60, 0, 1), clamp(kt / 140, 0, 1));
+  if (c.time - c.firedAt < 6) vis = Math.max(vis, 1) * 1.4;
+  if (c.radarJam || c.irJam) vis *= 1.3;
+  return VISUAL_RANGE * vis * c.skill.sight * (c.night ? NIGHT_EYES : 1);
+}
+
+function canSee(c: Combat, h: Heli, u: Unit, dist: number, range: number): boolean {
+  if (!c.los[u.id] || dist > range) return false;
+  return !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
+}
+
+export function stepEnemies(c: Combat, h: Heli, world: World, dt: number) {
+  const hc = heliCentre(h);
+  const hv: Vec3 = [h.vx, h.vy, h.vz];
+  const range = visualRange(c, h);
+  const kt = Math.hypot(h.vx, h.vz) / KT;
+  const radarBlocked = c.time < c.chaffUntil || (c.radarJam && jammerWorks(c));
+  const alive = !h.crashed;
+
+  for (const u of c.units) {
+    const st = c.threats[u.id];
+    if (u.air) {
+      stepHind(c, h, world, u, st, dt);
+      continue;
+    }
+    const t = THREATS[u.kind];
+    if (!t || !u.alive) continue;
+    // our own guns hold fire unless their base was given the wrong countersign
+    if (!u.enemy && !(u.base !== undefined && c.hostileBases.includes(u.base))) {
+      st.seen = false;
+      st.track = 0;
+      continue;
+    }
+    const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
+    const dist = len(sub(hc, uc));
+    st.seen = alive && canSee(c, h, u, dist, range);
+    const rate = t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1;
+    st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
+    st.cool -= dt;
+    if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
+      st.cool = t.reload * c.skill.reload;
+      if (t.weapon === 'gun') {
+        st.burst = BURST;
+        c.events.push({ sound: 'enemyGun', p: uc });
+      } else {
+        st.ammo--;
+        launchMissile(c, h, uc, hc, t.seeker ?? 'poor');
+      }
+    }
+    if (st.burst > 0) {
+      st.burst--;
+      // lead the target; a fast mover is harder to hit
+      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread);
+    }
+  }
+
+  stepEnemyRounds(c, h, world, dt);
+  stepEnemyMissiles(c, h, world, dt);
+}
+
+function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number) {
+  const t = len(sub(hc, from)) / ROUND_SPEED;
+  const aim = add(hc, hv, t);
+  aim[1] += 0.5 * G * t * t;
+  let dir = norm(sub(aim, from));
+  // scatter in two directions across the line of fire
+  const side = norm([dir[2], 0, -dir[0]]);
+  const up = norm([-dir[0] * dir[1], dir[0] * dir[0] + dir[2] * dir[2], -dir[2] * dir[1]]);
+  const g = () => (c.rand() + c.rand() + c.rand() + c.rand() - 2) * 1.73;
+  dir = norm(add(add(dir, side, g() * sigma), up, g() * sigma));
+  c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5 });
+}
+
+/** "4 O'CLOCK": where a point lies around the helicopter, nose at twelve. */
+export function clockBearing(h: Heli, x: number, z: number): string {
+  const b = Math.atan2(x - h.x, -(z - h.z)) - h.heading;
+  const hour = ((Math.round((b / (2 * Math.PI)) * 12) % 12) + 12) % 12;
+  return `${hour === 0 ? 12 : hour} O'CLOCK`;
+}
+
+function launchMissile(c: Combat, h: Heli, from: Vec3, hc: Vec3, seeker: Seeker) {
+  const dir = norm(add(norm(sub(hc, from)), [0, 0.25, 0]));
+  const m: EnemyMissile = { p: [from[0], from[1] + 1.5, from[2]], v: [dir[0] * 60, dir[1] * 60, dir[2] * 60], seeker, decoyed: false, life: MISSILE_LIFE, closest: Infinity, trail: 0 };
+  if (c.irJam && jammerWorks(c) && c.rand() < IR_JAM[seeker]) m.decoyed = true;
+  c.enemyMissiles.push(m);
+  c.events.push({ sound: 'launch', p: from });
+  // the launch flash and the smoke give it away
+  c.alert = `MISSILE LAUNCH ${clockBearing(h, from[0], from[2])} ${(len(sub(hc, from)) / 1000).toFixed(1)} KM`;
+  c.alertAt = c.time;
+}
+
+function hurt(c: Combat, kind: 'gun' | 'missile') {
+  const hurtList = hitHeli(c.damage, kind, c.rand);
+  c.hitAt = c.time;
+  c.events.push({ sound: 'hit', p: [0, 0, 0] });
+  if (hurtList.length) {
+    const sys = SYSTEMS[hurtList[0]];
+    const state = c.damage.systems[hurtList[0]] === 2 ? 'DESTROYED' : 'DAMAGED';
+    c.alert = `HIT! ${sys} ${state}`;
+    c.alertAt = c.time;
+  }
+}
+
+function stepEnemyRounds(c: Combat, h: Heli, world: World, dt: number) {
+  const hc = heliCentre(h);
+  const keep = [];
+  for (const r of c.enemyRounds) {
+    r.v[1] -= G * dt;
+    const p1 = add(r.p, r.v, dt);
+    r.life -= dt;
+    if (!h.crashed && segmentSphere(r.p, p1, hc, HELI_RADIUS) >= 0) {
+      hurt(c, 'gun');
+      continue;
+    }
+    if (p1[1] <= terrainHeight(world, p1[0], p1[2])) continue;
+    r.p = p1;
+    if (r.life > 0) keep.push(r);
+  }
+  c.enemyRounds = keep;
+}
+
+function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
+  const hc = heliCentre(h);
+  const hv: Vec3 = [h.vx, h.vy, h.vz];
+  const keep: EnemyMissile[] = [];
+  for (const m of c.enemyMissiles) {
+    const speed = Math.min(MISSILE_SPEED, len(m.v) + MISSILE_ACCEL * dt);
+    let dir = norm(m.v);
+    const d = len(sub(hc, m.p));
+    if (!m.decoyed && !h.crashed) {
+      const tgo = d / speed;
+      dir = turnToward(dir, norm(sub(add(hc, hv, tgo), m.p)), MISSILE_TURN * c.skill.turn * dt);
+    }
+    m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
+    m.p = add(m.p, m.v, dt);
+    m.life -= dt;
+    m.trail -= dt;
+    if (m.trail <= 0) {
+      c.blasts.push({ kind: 'trail', p: [...m.p] as Vec3, age: 0, life: 3.5 });
+      m.trail = 0.025;
+    }
+    const nd = len(sub(hc, m.p));
+    if (!h.crashed && !m.decoyed && nd < MISSILE_FUSE) {
+      c.blasts.push({ kind: 'rocket', p: [...m.p] as Vec3, age: 0, life: 0.8 });
+      hurt(c, 'missile');
+      continue;
+    }
+    m.closest = Math.min(m.closest, nd);
+    const passed = m.closest < 200 && nd > m.closest + 40;
+    if (m.p[1] <= terrainHeight(world, m.p[0], m.p[2]) || m.life <= 0 || passed) {
+      c.blasts.push({ kind: 'dud', p: [...m.p] as Vec3, age: 0, life: 0.4 });
+      continue;
+    }
+    keep.push(m);
+  }
+  c.enemyMissiles = keep;
+}
+
+/** Drop flares: every IR missile in flight may take the bait. */
+export function decoyMissiles(c: Combat) {
+  for (const m of c.enemyMissiles) if (!m.decoyed && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
+}
+
+function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt: number) {
+  const a = u.air!;
+  if (!u.alive) {
+    if (!a.falling) return;
+    a.vy -= G * dt;
+    u.x += a.vx * dt;
+    u.y += a.vy * dt;
+    u.z += a.vz * dt;
+    u.heading += 2 * dt;
+    const ground = terrainHeight(world, u.x, u.z);
+    if (u.y <= ground) {
+      u.y = ground;
+      a.falling = false;
+      c.blasts.push({ kind: 'kill', p: [u.x, ground + 2, u.z], age: 0, life: 2.5 });
+      c.events.push({ sound: 'explosion', p: [u.x, ground, u.z] });
+    }
+    return;
+  }
+  const hc = heliCentre(h);
+  const pos: Vec3 = [u.x, u.y + 2, u.z];
+  const to = sub(hc, pos);
+  const dist = len(to);
+  if (a.homeX === undefined || a.homeZ === undefined) {
+    a.homeX = u.x;
+    a.homeZ = u.z;
+  }
+  // same sight rules as the ground crews, from higher up: low and slow near the ground hides you
+  const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES);
+  st.seen = !h.crashed && c.los[u.id] && dist < sight && !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
+  // near one of our bases you are under its air defence: the Hind turns back
+  const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(h.x - b.x, h.z - b.z) < BASE_COVER);
+  a.modeTime += dt;
+  a.gunCool -= dt;
+  const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
+  if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
+    a.mode = 'return';
+    a.modeTime = 0;
+  } else if ((a.mode === 'wait' || a.mode === 'return') && st.seen && !covered) {
+    if (a.mode === 'wait') {
+      c.alert = 'HIND IS AIRBORNE';
+      c.alertAt = c.time;
+    }
+    a.mode = 'attack';
+    a.modeTime = 0;
+  } else if (a.mode === 'return' && homeDist < 120) {
+    a.mode = 'wait';
+    a.modeTime = 0;
+  } else if (a.mode === 'attack' && dist < 350) {
+    a.mode = 'extend';
+    a.modeTime = 0;
+  } else if (a.mode === 'extend' && a.modeTime > 7) {
+    a.mode = 'attack';
+    a.modeTime = 0;
+  }
+
+  let speed = 0;
+  let wantY = terrainHeight(world, u.x, u.z) + 15;
+  if (a.mode !== 'wait') {
+    speed = HIND_SPEED;
+    if (a.mode === 'attack' || a.mode === 'return') {
+      const lead = add(hc, [h.vx, 0, h.vz], dist / 400);
+      const want = a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));
+      let diff = want - u.heading;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      u.heading += clamp(diff, -HIND_TURN * dt, HIND_TURN * dt);
+    }
+    const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
+    wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
+    if (a.mode === 'attack') wantY = Math.max(wantY, hc[1] + 5);
+  }
+  a.vx = Math.sin(u.heading) * speed;
+  a.vz = -Math.cos(u.heading) * speed;
+  a.vy = clamp((wantY - u.y) * 0.8, -8, 10);
+  u.x += a.vx * dt;
+  u.y += a.vy * dt;
+  u.z += a.vz * dt;
+
+  // mostly fires forward: guns when the nose is on you
+  const fwd: Vec3 = [Math.sin(u.heading), 0, -Math.cos(u.heading)];
+  const off = Math.acos(clamp(dot(fwd, norm([to[0], 0, to[2]])), -1, 1));
+  if (a.mode === 'attack' && st.seen && dist < 1600 && off < 0.17 && a.gunCool <= 0) {
+    a.gunCool = 3 * c.skill.reload;
+    st.burst = 12;
+    c.events.push({ sound: 'enemyGun', p: pos });
+  }
+  if (st.burst > 0) {
+    st.burst--;
+    fireRound(c, add(pos, fwd, 8), hc, [h.vx, h.vy, h.vz], 0.01 * c.skill.spread);
+  }
+}

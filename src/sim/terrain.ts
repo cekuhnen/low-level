@@ -1,0 +1,347 @@
+// The battle sector: flat ground with pyramid hills, roads, rivers, fields,
+// a friendly helibase and scattered buildings. Everything is generated from a
+// seed so the same seed always gives the same map.
+//
+// Coordinates: x = east, z = south (three.js convention), y = up, metres.
+// North is -z. The sector is 14.4 km square (about 80 square miles) centred
+// on the origin and divided into 12 x 12 grid cells of 1.2 km.
+
+import { DEG, clamp, rng } from './math';
+
+export const SECTOR = 14400;
+export const HALF = SECTOR / 2;
+export const CELL = SECTOR / 12;
+/** Ridge chains on top of the scattered hills. */
+const RIDGES = 6;
+
+export type XZ = [number, number];
+
+export interface Hill {
+  cx: number;
+  cz: number;
+  h: number;
+  /** Base polygon corners, counter-clockwise seen from above. */
+  verts: XZ[];
+  /** One entry per side: outward unit normal and distance from the centre. */
+  sides: { nx: number; nz: number; d: number }[];
+  radius: number;
+}
+
+export interface Strip {
+  pts: XZ[];
+  width: number;
+}
+
+export interface Field {
+  cx: number;
+  cz: number;
+  w: number;
+  l: number;
+  rot: number;
+  shade: number; // 0..2, which field colour
+}
+
+export type BuildingKind = 'hangar' | 'tower' | 'barracks' | 'house' | 'tank';
+
+export interface Building {
+  x: number;
+  z: number;
+  w: number; // along local x
+  l: number; // along local z
+  h: number;
+  rot: number;
+  kind: BuildingKind;
+  friendly: boolean;
+}
+
+export interface Base {
+  name: string;
+  /** Forward bases are small pads nearer the front: fuel, ammunition and a repair crew. */
+  forward: boolean;
+  x: number;
+  z: number;
+  w: number;
+  l: number;
+  friendly: boolean;
+}
+
+export interface World {
+  seed: number;
+  hills: Hill[];
+  roads: Strip[];
+  rivers: Strip[];
+  fields: Field[];
+  buildings: Building[];
+  bases: Base[];
+  home: Base;
+  grid: Map<number, Hill[]>;
+}
+
+export interface Ground {
+  /** Terrain (or roof) height in metres. */
+  h: number;
+  /** Surface slope in radians. */
+  slope: number;
+}
+
+const BUCKET = 600;
+const bucketKey = (ix: number, iz: number) => ix * 10007 + iz;
+
+/** Grid label for a world position, e.g. "07-04" (right, then up). */
+export function gridRef(x: number, z: number): string {
+  const col = clamp(Math.floor((x + HALF) / CELL) + 1, 1, 12);
+  const row = clamp(Math.floor((-z + HALF) / CELL) + 1, 1, 12);
+  return `${String(col).padStart(2, '0')}-${String(row).padStart(2, '0')}`;
+}
+
+export function makeHill(cx: number, cz: number, h: number, radius: number, sides: number, rot: number, stretch: number, stretchDir: number): Hill {
+  const verts: XZ[] = [];
+  const cs = Math.cos(stretchDir);
+  const sn = Math.sin(stretchDir);
+  for (let k = 0; k < sides; k++) {
+    const a = rot + (2 * Math.PI * k) / sides;
+    let px = Math.cos(a) * radius;
+    let pz = Math.sin(a) * radius;
+    // stretch along stretchDir
+    const along = px * cs + pz * sn;
+    const across = -px * sn + pz * cs;
+    const a2 = along * stretch;
+    px = a2 * cs - across * sn;
+    pz = a2 * sn + across * cs;
+    verts.push([cx + px, cz + pz]);
+  }
+  // make counter-clockwise in the x/z plane (positive signed area)
+  let area = 0;
+  for (let i = 0; i < sides; i++) {
+    const [x1, z1] = verts[i];
+    const [x2, z2] = verts[(i + 1) % sides];
+    area += x1 * z2 - x2 * z1;
+  }
+  if (area < 0) verts.reverse();
+  const out: Hill['sides'] = [];
+  let maxR = 0;
+  for (let i = 0; i < sides; i++) {
+    const [x1, z1] = verts[i];
+    const [x2, z2] = verts[(i + 1) % sides];
+    let nx = z2 - z1;
+    let nz = -(x2 - x1);
+    const len = Math.hypot(nx, nz);
+    nx /= len;
+    nz /= len;
+    let d = (x1 - cx) * nx + (z1 - cz) * nz;
+    if (d < 0) {
+      nx = -nx;
+      nz = -nz;
+      d = -d;
+    }
+    out.push({ nx, nz, d });
+    maxR = Math.max(maxR, Math.hypot(x1 - cx, z1 - cz));
+  }
+  return { cx, cz, h, verts, sides: out, radius: maxR };
+}
+
+/** Height of one pyramid at (x, z); 0 outside it. */
+export function hillHeight(hill: Hill, x: number, z: number): { h: number; side: number } {
+  const dx = x - hill.cx;
+  const dz = z - hill.cz;
+  let best = Infinity;
+  let side = -1;
+  for (let i = 0; i < hill.sides.length; i++) {
+    const s = hill.sides[i];
+    const v = hill.h * (1 - (dx * s.nx + dz * s.nz) / s.d);
+    if (v < best) {
+      best = v;
+      side = i;
+    }
+  }
+  return best > 0 ? { h: best, side } : { h: 0, side: -1 };
+}
+
+function inBuilding(b: Building, x: number, z: number): boolean {
+  const dx = x - b.x;
+  const dz = z - b.z;
+  const c = Math.cos(b.rot);
+  const s = Math.sin(b.rot);
+  const lx = dx * c + dz * s;
+  const lz = -dx * s + dz * c;
+  return Math.abs(lx) <= b.w / 2 && Math.abs(lz) <= b.l / 2;
+}
+
+/** Height of the hills alone at (x, z), ignoring buildings. Cheap; used for line of sight. */
+export function terrainHeight(world: World, x: number, z: number): number {
+  let h = 0;
+  const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
+  if (list) for (const hill of list) h = Math.max(h, hillHeight(hill, x, z).h);
+  return h;
+}
+
+export function groundAt(world: World, x: number, z: number): Ground {
+  let h = 0;
+  let slope = 0;
+  const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
+  if (list) {
+    for (const hill of list) {
+      const r = hillHeight(hill, x, z);
+      if (r.h > h) {
+        h = r.h;
+        slope = Math.atan(hill.h / hill.sides[r.side].d);
+      }
+    }
+  }
+  for (const b of world.buildings) {
+    if (Math.abs(x - b.x) > 40 || Math.abs(z - b.z) > 40) continue;
+    if (b.h > h && inBuilding(b, x, z)) {
+      h = b.h;
+      slope = 0;
+    }
+  }
+  return { h, slope };
+}
+
+export function baseAt(world: World, x: number, z: number): Base | undefined {
+  return world.bases.find((b) => Math.abs(x - b.x) <= b.w / 2 && Math.abs(z - b.z) <= b.l / 2);
+}
+
+function addToGrid(grid: Map<number, Hill[]>, hill: Hill) {
+  const r = hill.radius;
+  for (let ix = Math.floor((hill.cx - r) / BUCKET); ix <= Math.floor((hill.cx + r) / BUCKET); ix++) {
+    for (let iz = Math.floor((hill.cz - r) / BUCKET); iz <= Math.floor((hill.cz + r) / BUCKET); iz++) {
+      const k = bucketKey(ix, iz);
+      const list = grid.get(k);
+      if (list) list.push(hill);
+      else grid.set(k, [hill]);
+    }
+  }
+}
+
+function wander(rand: () => number, start: XZ, heading: number, step: number, turn: number, width: number): Strip {
+  const pts: XZ[] = [start];
+  let [x, z] = start;
+  let a = heading;
+  for (let i = 0; i < 200; i++) {
+    a += (rand() - 0.5) * turn;
+    x += Math.sin(a) * step;
+    z -= Math.cos(a) * step;
+    pts.push([x, z]);
+    if (Math.abs(x) > HALF + 600 || Math.abs(z) > HALF + 600) break;
+  }
+  return { pts, width };
+}
+
+export function generateWorld(seed: number): World {
+  const rand = rng(seed);
+  const home: Base = { name: 'HOME BASE', x: -600, z: 4200, w: 260, l: 200, friendly: true, forward: false };
+  // two forward bases nearer the front, west and east; their own random stream so the
+  // rest of the map stays as it was
+  const fr = rng(seed * 31 + 7);
+  const forward: Base[] = [
+    { name: 'FORWARD BASE ALPHA', x: -3800 + (fr() - 0.5) * 1200, z: 600 + (fr() - 0.5) * 1200, w: 150, l: 120, friendly: true, forward: true },
+    { name: 'FORWARD BASE BRAVO', x: 2700 + (fr() - 0.5) * 1200, z: 1300 + (fr() - 0.5) * 1200, w: 150, l: 120, friendly: true, forward: true },
+  ];
+  const bases: Base[] = [home, ...forward];
+
+  // Buildings at the home base: hangars along the north edge, a tower, barracks.
+  const buildings: Building[] = [
+    { x: home.x - 112, z: home.z - 55, w: 26, l: 46, h: 12, rot: 0, kind: 'hangar', friendly: true },
+    { x: home.x - 112, z: home.z + 2, w: 26, l: 46, h: 12, rot: 0, kind: 'hangar', friendly: true },
+    { x: home.x + 110, z: home.z - 85, w: 8, l: 8, h: 18, rot: 0, kind: 'tower', friendly: true },
+    { x: home.x + 105, z: home.z + 60, w: 12, l: 30, h: 5, rot: 0, kind: 'barracks', friendly: true },
+    { x: home.x + 85, z: home.z + 60, w: 12, l: 30, h: 5, rot: 0, kind: 'barracks', friendly: true },
+    { x: home.x - 110, z: home.z + 62, w: 10, l: 10, h: 7, rot: 0, kind: 'tank', friendly: true },
+    { x: home.x - 110, z: home.z + 80, w: 10, l: 10, h: 7, rot: 0, kind: 'tank', friendly: true },
+  ];
+  // each forward base: a tent and two fuel bladders along the west edge
+  for (const b of forward) {
+    buildings.push(
+      { x: b.x - 55, z: b.z - 35, w: 10, l: 22, h: 4, rot: 0, kind: 'barracks', friendly: true },
+      { x: b.x - 58, z: b.z + 20, w: 8, l: 8, h: 4, rot: 0, kind: 'tank', friendly: true },
+      { x: b.x - 58, z: b.z + 36, w: 8, l: 8, h: 4, rot: 0, kind: 'tank', friendly: true },
+    );
+  }
+
+
+  // Hills
+  const hills: Hill[] = [];
+  const grid = new Map<number, Hill[]>();
+  let tries = 0;
+  while (hills.length < 75 && tries < 2000) {
+    tries++;
+    const cx = (rand() - 0.5) * (SECTOR - 800);
+    const cz = (rand() - 0.5) * (SECTOR - 800);
+    const radius = 160 + rand() * 300;
+    const stretch = 1 + rand() * 1.3;
+    if (Math.hypot(cx - home.x, cz - home.z) < radius * stretch + 700) continue;
+    if (forward.some((b) => Math.hypot(cx - b.x, cz - b.z) < radius * stretch + 450)) continue;
+    const h = 45 + rand() * rand() * 200;
+    const sides = rand() < 0.45 ? 3 : 4;
+    const hill = makeHill(cx, cz, h, radius, sides, rand() * Math.PI * 2, stretch, rand() * Math.PI);
+    hills.push(hill);
+    addToGrid(grid, hill);
+  }
+
+  // Ridges: chains of long, overlapping pyramids with passes between them, so there are
+  // valleys to fly up and crests to pop up over. Their own random stream, so the rest of the
+  // map stays where it was.
+  const rr = rng(seed * 17 + 3);
+  const clear = (x: number, z: number, reach: number) =>
+    Math.hypot(x - home.x, z - home.z) > reach + 900 && forward.every((b) => Math.hypot(x - b.x, z - b.z) > reach + 500);
+  for (let chain = 0; chain < RIDGES; chain++) {
+    let x = (rr() - 0.5) * (SECTOR - 2000);
+    let z = (rr() - 0.5) * (SECTOR - 2000);
+    let a = rr() * Math.PI * 2;
+    const top = 110 + rr() * 150;
+    const links = 4 + Math.floor(rr() * 4);
+    for (let i = 0; i < links; i++) {
+      const radius = 200 + rr() * 180;
+      const stretch = 1.7 + rr() * 0.8;
+      // a pass now and then: a low saddle, or a gap
+      const saddle = rr();
+      const h = saddle < 0.15 ? 0 : top * (saddle < 0.35 ? 0.35 + rr() * 0.2 : 0.7 + rr() * 0.3);
+      if (h > 0 && Math.abs(x) < HALF - 300 && Math.abs(z) < HALF - 300 && clear(x, z, radius * stretch)) {
+        const hill = makeHill(x, z, h, radius, rr() < 0.3 ? 3 : 4, rr() * Math.PI * 2, stretch, Math.atan2(-Math.cos(a), Math.sin(a)));
+        hills.push(hill);
+        addToGrid(grid, hill);
+      }
+      const step = radius * stretch * (1.1 + rr() * 0.4);
+      x += Math.sin(a) * step;
+      z -= Math.cos(a) * step;
+      a += (rr() - 0.5) * 0.9;
+    }
+  }
+
+  // Rivers: long meandering strips entering from the west or north.
+  const rivers: Strip[] = [];
+  rivers.push(wander(rand, [-HALF - 500, -2000 + rand() * 3000], 90 * DEG, 220, 0.7, 18));
+  rivers.push(wander(rand, [-1500 + rand() * 4000, -HALF - 500], 170 * DEG, 220, 0.7, 14));
+
+  // Roads: one from the base heading north, two crossing the sector.
+  const roads: Strip[] = [];
+  roads.push(wander(rand, [home.x + 140, home.z], 0, 500, 0.35, 8));
+  roads.push(wander(rand, [-HALF - 400, 2500 - rand() * 6000], 90 * DEG, 600, 0.3, 8));
+  roads.push(wander(rand, [HALF + 400, -3000 + rand() * 3000], 260 * DEG, 600, 0.3, 8));
+
+  // Fields
+  const fields: Field[] = [];
+  for (let i = 0; i < 60; i++) {
+    const cx = (rand() - 0.5) * SECTOR;
+    const cz = (rand() - 0.5) * SECTOR;
+    if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
+    fields.push({ cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) });
+  }
+
+  // Scattered farm buildings in small clusters, kept off the hills.
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid };
+  for (let c = 0; c < 14; c++) {
+    const cx = (rand() - 0.5) * (SECTOR - 1200);
+    const cz = (rand() - 0.5) * (SECTOR - 1200);
+    if (bases.some((b) => Math.hypot(cx - b.x, cz - b.z) < (b.forward ? 350 : 600))) continue;
+    const n = 2 + Math.floor(rand() * 3);
+    for (let i = 0; i < n; i++) {
+      const x = cx + (rand() - 0.5) * 90;
+      const z = cz + (rand() - 0.5) * 90;
+      if (groundAt(world, x, z).h > 0) continue;
+      buildings.push({ x, z, w: 10 + rand() * 8, l: 8 + rand() * 6, h: 5 + rand() * 3, rot: rand() * Math.PI, kind: 'house', friendly: true });
+    }
+  }
+  return world;
+}

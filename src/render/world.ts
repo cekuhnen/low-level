@@ -1,0 +1,261 @@
+// three.js view of the sector. Flat things on the ground (grass, fields,
+// rivers, roads, the base pad) are drawn first without depth so they never
+// flicker against each other; hills, buildings and later vehicles are drawn
+// after them with normal depth testing.
+
+import * as THREE from 'three';
+import { PAL } from './palette';
+import type { Heli } from '../sim/flight';
+import { CombatView } from './combatView';
+import type { Strip, World, XZ, Building } from '../sim/terrain';
+
+const EYE_HEIGHT = 2.4;
+
+function flatMat(color: string, order: number) {
+  const m = new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  return { m, order };
+}
+
+function stripGeometry(strip: Strip): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const pts = strip.pts;
+  const half = strip.width / 2;
+  const side = (i: number): XZ => {
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    return [(-dz / len) * half, (dx / len) * half];
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x1, z1] = pts[i];
+    const [x2, z2] = pts[i + 1];
+    const [s1x, s1z] = side(i);
+    const [s2x, s2z] = side(i + 1);
+    pos.push(x1 - s1x, 0, z1 - s1z, x1 + s1x, 0, z1 + s1z, x2 + s2x, 0, z2 + s2z);
+    pos.push(x1 - s1x, 0, z1 - s1z, x2 + s2x, 0, z2 + s2z, x2 - s2x, 0, z2 - s2z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
+function buildingMesh(b: Building): THREE.Object3D {
+  const group = new THREE.Group();
+  const wall = new THREE.MeshLambertMaterial({ color: b.kind === 'tank' ? PAL.grey : b.kind === 'barracks' ? PAL.olive : PAL.building, flatShading: true });
+  const roof = new THREE.MeshLambertMaterial({ color: PAL.roof, flatShading: true });
+  if (b.kind === 'tank') {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(b.w / 2, b.w / 2, b.h, 8), wall);
+    m.position.y = b.h / 2;
+    group.add(m);
+  } else if (b.kind === 'house') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h * 0.65, b.l), wall);
+    body.position.y = (b.h * 0.65) / 2;
+    const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.01, b.l * 0.6, b.h * 0.35, 4, 1), roof);
+    ridge.rotation.y = Math.PI / 4;
+    ridge.scale.set(b.w / b.l, 1, 1);
+    ridge.position.y = b.h * 0.65 + (b.h * 0.35) / 2;
+    group.add(body, ridge);
+  } else {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.l), wall);
+    m.position.y = b.h / 2;
+    group.add(m);
+    if (b.kind === 'tower') {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(b.w * 1.6, 3, b.l * 1.6), roof);
+      cab.position.y = b.h + 1.5;
+      group.add(cab);
+    }
+  }
+  group.position.set(b.x, 0, b.z);
+  group.rotation.y = -b.rot;
+  return group;
+}
+
+/** The target camera's half-height in target radii: 1.4 makes the target fill about 70%. */
+const TADS_FRAME = 1.4;
+
+/**
+ * How the world is lit: day; night (moonlight: unlit colours darkened and blued, lights
+ * turned down, while tracers, flames and fire keep glowing); or the target camera's
+ * infrared picture at night, warm vehicles white on dark green.
+ */
+export type Look = 'day' | 'night' | 'flir';
+// three.js works in linear light: these are about 0.15 to 0.25 of the brightness on screen
+const NIGHT_TINT = new THREE.Color(0.022, 0.028, 0.06);
+const NIGHT_SKY = '#070b1c';
+const FLIR_SKY = '#04140a';
+const FLIR_HOT = new THREE.Color('#eaffea');
+
+function tint(m: THREE.Material, look: Look) {
+  const mat = m as THREE.MeshBasicMaterial;
+  if (!mat.color || m.userData.glow || m.userData.look === look) return;
+  m.userData.look = look;
+  const base: THREE.Color = (m.userData.base ??= mat.color.clone());
+  if (look === 'day') mat.color.copy(base);
+  else if (look === 'night') {
+    mat.color.copy(base);
+    // lit materials are darkened by the lights; unlit ones by hand
+    if (m.type === 'MeshBasicMaterial') mat.color.multiply(NIGHT_TINT);
+  } else if (m.userData.hot) mat.color.copy(FLIR_HOT);
+  else {
+    const l = 0.3 * base.r + 0.59 * base.g + 0.11 * base.b;
+    mat.color.setRGB(0.03 + 0.08 * l, 0.07 + 0.22 * l, 0.04 + 0.1 * l);
+  }
+}
+
+export class WorldView {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(50, 3, 0.5, 30000);
+  /** Target camera for the centre screen. */
+  readonly tads = new THREE.PerspectiveCamera(10, 1.7, 1, 30000);
+  readonly combat: CombatView;
+  private ambient = new THREE.AmbientLight(0xffffff, 1.6);
+  private sun = new THREE.DirectionalLight(0xffffff, 1.9);
+  private background = new THREE.Color(PAL.sky);
+
+  constructor(world: World) {
+    const scene = this.scene;
+    scene.background = this.background;
+    scene.add(this.ambient);
+    const sun = this.sun;
+    sun.position.set(-0.6, 1, 0.35);
+    scene.add(sun);
+
+    const add = (geo: THREE.BufferGeometry, { m, order }: { m: THREE.Material; order: number }) => {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.renderOrder = order;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      return mesh;
+    };
+
+    // ground
+    const ground = new THREE.PlaneGeometry(60000, 60000);
+    ground.rotateX(-Math.PI / 2);
+    add(ground, flatMat(PAL.grass, -100));
+
+    // fields
+    const fieldMats = [flatMat(PAL.fieldA, -90), flatMat(PAL.fieldB, -90), flatMat(PAL.fieldC, -90)];
+    for (const f of world.fields) {
+      const g = new THREE.PlaneGeometry(f.w, f.l);
+      g.rotateX(-Math.PI / 2);
+      g.rotateY(-f.rot);
+      g.translate(f.cx, 0, f.cz);
+      add(g, fieldMats[f.shade]);
+    }
+    for (const r of world.rivers) add(stripGeometry(r), flatMat(PAL.river, -80));
+    for (const r of world.roads) add(stripGeometry(r), flatMat(PAL.road, -70));
+
+    // bases: concrete pad and landing T
+    for (const b of world.bases) {
+      const pad = new THREE.PlaneGeometry(b.w, b.l);
+      pad.rotateX(-Math.PI / 2);
+      pad.translate(b.x, 0, b.z);
+      add(pad, flatMat(PAL.concrete, -60));
+      const tMat = flatMat(PAL.white, -50);
+      const bar = new THREE.PlaneGeometry(30, 5);
+      bar.rotateX(-Math.PI / 2);
+      bar.translate(b.x, 0, b.z - 12);
+      add(bar, tMat);
+      const stem = new THREE.PlaneGeometry(5, 26);
+      stem.rotateX(-Math.PI / 2);
+      stem.translate(b.x, 0, b.z + 3);
+      add(stem, tMat);
+    }
+
+    // hills: one pyramid mesh each, flat shaded so the faces read as facets
+    const hillMat = new THREE.MeshLambertMaterial({ color: PAL.hill, flatShading: true, side: THREE.DoubleSide });
+    const pos: number[] = [];
+    for (const h of world.hills) {
+      const n = h.verts.length;
+      for (let i = 0; i < n; i++) {
+        const [x1, z1] = h.verts[i];
+        const [x2, z2] = h.verts[(i + 1) % n];
+        // counter-clockwise in x/z means clockwise seen from above in three.js; order for outward faces
+        pos.push(h.cx, h.h, h.cz, x2, 0, z2, x1, 0, z1);
+      }
+    }
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    hg.computeVertexNormals();
+    const hills = new THREE.Mesh(hg, hillMat);
+    hills.renderOrder = 0;
+    scene.add(hills);
+
+    for (const b of world.buildings) scene.add(buildingMesh(b));
+    this.combat = new CombatView(scene);
+  }
+
+  /**
+   * Point the target camera from the cockpit at a target, zoomed so it fills about 70% of the
+   * screen's height; with no target, look along the line of sight at a fixed zoom.
+   * Call after updateCamera.
+   */
+  updateTads(target: [number, number, number] | null, size: number, aspect: number) {
+    const t = this.tads;
+    t.position.copy(this.camera.position);
+    t.aspect = aspect;
+    if (target) {
+      const d = t.position.distanceTo(new THREE.Vector3(...target));
+      t.up.set(0, 1, 0);
+      t.lookAt(target[0], target[1], target[2]);
+      t.fov = Math.min(25, Math.max(0.15, (2 * Math.atan((size * TADS_FRAME) / Math.max(1, d)) * 180) / Math.PI));
+    } else {
+      t.quaternion.copy(this.camera.quaternion);
+      t.fov = 6;
+    }
+    t.updateProjectionMatrix();
+  }
+
+  /** Light the world for day, night or the infrared camera. Cheap to call every frame. */
+  setLook(look: Look) {
+    this.combat.setLook(look);
+    const L = { day: [1.6, 1.9, 0xffffff], night: [0.14, 0.16, 0x8898d0], flir: [1.1, 1.2, 0xffffff] } as const;
+    const [amb, sun, col] = L[look];
+    this.ambient.intensity = amb;
+    this.ambient.color.set(col);
+    this.sun.intensity = sun;
+    this.sun.color.set(col);
+    this.background.set(look === 'night' ? NIGHT_SKY : look === 'flir' ? FLIR_SKY : PAL.sky);
+    this.scene.traverse((o) => {
+      const mat = (o as THREE.Mesh).material;
+      if (!mat) return;
+      if (Array.isArray(mat)) for (const m of mat) tint(m, look);
+      else tint(mat, look);
+    });
+  }
+
+  /** Screen position (logical 320 x 200) of a world point in the main view, or null if behind. */
+  project(p: [number, number, number]): [number, number] | null {
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(this.camera);
+    if (v.z > 1 || v.z < -1) return null;
+    return [((v.x + 1) / 2) * 320, ((1 - v.y) / 2) * 200];
+  }
+
+  /**
+   * Put the camera in the cockpit. `look` is the side view angle in radians (0 = ahead).
+   * `aspect` is the on-screen width / height of the area drawn into. `centre` is where the
+   * line of sight sits, as a fraction of that height from the top (0.5 = middle); the cockpit
+   * raises it so the gunsight sits in the middle of the window above the panel.
+   */
+  updateCamera(h: Heli, look: number, aspect: number, centre = 0.5) {
+    const cam = this.camera;
+    const hfov = 78 * (Math.PI / 180);
+    // a taller virtual frame centred on the line of sight, of which the screen shows a part
+    const full = 2 * Math.max(centre, 1 - centre);
+    cam.aspect = aspect / full;
+    cam.fov = (2 * Math.atan(Math.tan(hfov / 2) / cam.aspect) * 180) / Math.PI;
+    if (Math.abs(centre - 0.5) < 1e-6) cam.clearViewOffset();
+    else cam.setViewOffset(aspect, full, 0, full / 2 - centre, aspect, 1);
+    cam.updateProjectionMatrix();
+    cam.rotation.order = 'YXZ';
+    cam.rotation.set(h.pitch, -h.heading, -h.roll);
+    if (look !== 0) {
+      cam.updateMatrix();
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -look);
+      cam.quaternion.multiply(q);
+    }
+    const up = new THREE.Vector3(0, EYE_HEIGHT, 0).applyQuaternion(cam.quaternion);
+    cam.position.set(h.x + up.x, h.y + up.y, h.z + up.z);
+  }
+}

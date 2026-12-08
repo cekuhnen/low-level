@@ -1,0 +1,481 @@
+// Helicopter flight model, after the behaviour described in the original
+// manuals: rate-commanded cyclic, collective with sluggish torque response,
+// translational lift (30-90 kt), ground cushion (under 25 ft), roll and
+// altitude lift loss, retreating-blade loss at high speed, engines and rotor
+// clutch, autorotation, and landing limits. Tuning values are assumptions.
+//
+// Axes: x east, y up, z south. Heading 0 = north (-z), clockwise positive.
+// Pitch positive = nose up. Roll positive = right side down.
+
+import { DEG, FPM, G, KT, LB, FT, approach, clamp, lag, smoothstep } from './math';
+import { baseAt, groundAt, type World } from './terrain';
+
+export interface FlightSettings {
+  realisticFlight: boolean;
+  realisticLanding: boolean;
+  /**
+   * Tail rotor keys. 'tap': each press of A or D adds one step of turn, X stops.
+   * 'hold': holding A or D builds up the turn, releasing lets it die away.
+   */
+  pedalMode: PedalMode;
+}
+
+export type PedalMode = 'tap' | 'hold';
+
+export interface Env {
+  world: World;
+  windX: number; // m/s, air moving toward +x
+  windZ: number;
+  tempF: number;
+  turbulence: boolean;
+}
+
+export interface Controls {
+  /** Cyclic: +1 = stick forward (nose down). */
+  stickY: number;
+  /** Cyclic: +1 = stick right. */
+  stickX: number;
+  /** Collective lever movement this step (units of full travel). */
+  collective: number;
+  pedalLeft: number; // taps this step
+  pedalRight: number;
+  pedalStop: boolean;
+  /** Hold mode: -1 = A held, +1 = D held, 0 = neither. */
+  pedalHold: number;
+  toggleEngine1: boolean;
+  toggleEngine2: boolean;
+  toggleRotor: boolean;
+}
+
+export const noControls = (): Controls => ({
+  stickX: 0,
+  stickY: 0,
+  collective: 0,
+  pedalLeft: 0,
+  pedalRight: 0,
+  pedalStop: false,
+  pedalHold: 0,
+  toggleEngine1: false,
+  toggleEngine2: false,
+  toggleRotor: false,
+});
+
+export type LandingResult = 'perfect' | 'hard' | 'crash';
+
+export interface Heli {
+  x: number;
+  y: number; // height of the skids above sea level
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  pitchRate: number;
+  rollRate: number;
+  pedal: number; // tail rotor setting in taps, + = right
+  yawRate: number; // rad/s from the tail rotor
+  lever: number; // collective lever position 0..1
+  coll: number; // collective actually applied (lags the lever)
+  engOn: [boolean, boolean];
+  eng: [number, number]; // engine spool 0..1
+  rotorEngaged: boolean;
+  rotor: number; // rotor speed, 1 = normal
+  fuel: [number, number]; // gallons, forward and aft tank
+  dryLb: number; // everything except fuel
+  onGround: boolean;
+  crashed: boolean;
+  crashReason: string;
+  lastLanding: LandingResult | null;
+  time: number;
+  // derived each step, for gauges
+  thrustRatio: number; // vertical lift / weight
+  agl: number; // metres above ground
+}
+
+export const MAX_WEIGHT_LB = 20890;
+/** Rotor thrust at full collective and normal rotor speed, sea level. */
+export const THRUST_MAX = (G * MAX_WEIGHT_LB * LB) / 0.85;
+/** Easy mode lift bonus: hover at about 80% collective with room to climb. */
+export const EASY_LIFT = (1.15 * 0.85) / 0.93; // same feel as before realistic got more power
+/** Easy mode bank angle while the cyclic is held left or right. */
+export const EASY_BANK = 30 * DEG;
+/** Easy mode nose up / down limit. */
+export const EASY_PITCH_LIMIT = 25 * DEG;
+/** Tail rotor: turn rate per tap, most taps, and build-up / die-away speed in taps per second for hold mode. */
+export const PEDAL_STEP = 6 * DEG;
+export const PEDAL_MAX = 6;
+export const PEDAL_BUILD = 4;
+export const PEDAL_DECAY = 8;
+/** Realistic mode: thrust lost per m/s of climb (gained per m/s of sink). Sets how fast the climb rate settles. */
+export const HEAVE_DAMPING = 0.035;
+/** Easy mode climb-rate command: climb at full lever, fastest sink, response time. A 0.008 tap is about 100 fpm. */
+export const EASY_MAX_CLIMB = 2500 * FPM;
+export const EASY_MAX_SINK = 2000 * FPM;
+export const EASY_CLIMB_TAU = 0.6;
+export const FUEL_LB_PER_GAL = 6.5;
+
+export const LIMITS = {
+  perfectSink: 500 * FPM,
+  perfectSpeed: 10 * KT,
+  hardSink: 900 * FPM,
+  hardSpeed: 20 * KT,
+  easySink: 1500 * FPM,
+  easySpeed: 40 * KT,
+  maxSlope: 5 * DEG,
+  easySlope: 12 * DEG,
+};
+
+export function createHeli(x: number, z: number, heading: number, y = 0): Heli {
+  return {
+    x, y, z, vx: 0, vy: 0, vz: 0,
+    heading, pitch: 0, roll: 0, pitchRate: 0, rollRate: 0, pedal: 0, yawRate: 0,
+    lever: 0, coll: 0,
+    engOn: [false, false], eng: [0, 0], rotorEngaged: false, rotor: 0,
+    fuel: [156, 218], dryLb: 20231 - 374 * FUEL_LB_PER_GAL,
+    onGround: true, crashed: false, crashReason: '', lastLanding: null, time: 0,
+    thrustRatio: 0, agl: 0,
+  };
+}
+
+/** Start a helicopter already flying: engines running, rotor engaged. */
+export function createFlyingHeli(x: number, z: number, heading: number, altitude: number, speedKt = 0): Heli {
+  const h = createHeli(x, z, heading, altitude);
+  h.engOn = [true, true];
+  h.eng = [1, 1];
+  h.rotorEngaged = true;
+  h.rotor = 1;
+  h.onGround = false;
+  h.vx = Math.sin(heading) * speedKt * KT;
+  h.vz = -Math.cos(heading) * speedKt * KT;
+  return h;
+}
+
+export const massKg = (h: Heli) => (h.dryLb + (h.fuel[0] + h.fuel[1]) * FUEL_LB_PER_GAL) * LB;
+export const weightLb = (h: Heli) => h.dryLb + (h.fuel[0] + h.fuel[1]) * FUEL_LB_PER_GAL;
+
+/** Rotor-thrust (body up) direction for the current attitude. */
+export function bodyUp(h: Heli): [number, number, number] {
+  const sp = Math.sin(h.pitch), cp = Math.cos(h.pitch);
+  const sr = Math.sin(h.roll), cr = Math.cos(h.roll);
+  const sy = Math.sin(h.heading), cy = Math.cos(h.heading);
+  return [sr * cy - cr * sp * sy, cr * cp, sr * sy + cr * sp * cy];
+}
+
+type Mat3 = [number, number, number, number, number, number, number, number, number]; // row-major
+
+function mul3(a: Mat3, b: Mat3): Mat3 {
+  const r = new Array(9).fill(0) as Mat3;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j];
+  return r;
+}
+const rotX = (a: number): Mat3 => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+const rotY = (a: number): Mat3 => [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)];
+const rotZ = (a: number): Mat3 => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+
+/**
+ * Turn the craft about its own pitch and roll axes. Works at any attitude, including vertical and
+ * inverted; the angles are read back in the camera's YXZ order (heading, then pitch, then roll).
+ */
+export function rotateBody(h: Heli, dPitch: number, dRoll: number) {
+  const m = mul3(mul3(mul3(rotY(-h.heading), rotX(h.pitch)), rotZ(-h.roll)), mul3(rotX(dPitch), rotZ(-dRoll)));
+  const m12 = clamp(m[5], -1, 1);
+  h.pitch = Math.asin(-m12);
+  if (Math.abs(m12) < 0.9999999) {
+    h.heading = -Math.atan2(m[2], m[8]);
+    h.roll = -Math.atan2(m[3], m[4]);
+  } else {
+    h.heading = -Math.atan2(-m[6], m[0]);
+    h.roll = 0;
+  }
+}
+
+/** Ease a rate to zero as the angle approaches a limit (lo below zero, hi above), instead of stopping dead at it. */
+function softLimit(angle: number, rate: number, lo: number, hi: number): number {
+  const zone = 8 * DEG;
+  if (rate > 0) return rate * (1 - smoothstep(hi - zone, hi, angle));
+  if (rate < 0) return rate * (1 - smoothstep(lo - zone, lo, -angle));
+  return rate;
+}
+
+/** Extra lift from forward motion, as a fraction of rotor thrust (speed in knots). */
+export function translationalLift(kt: number): number {
+  if (kt < 15) return 0;
+  if (kt < 45) return 0.18 * smoothstep(15, 45, kt);
+  if (kt < 85) return 0.18;
+  if (kt < 140) return 0.18 - 0.14 * smoothstep(85, 140, kt);
+  if (kt < 170) return 0.04 * (1 - smoothstep(140, 170, kt));
+  return -0.35 * smoothstep(170, 210, kt); // retreating blade stall
+}
+
+/** Nose attitude that holds level flight at a given airspeed (about 8 degrees down at 100 knots). */
+export function trimPitch(kt: number): number {
+  return -(Math.max(0, kt) / 12.5) * DEG;
+}
+
+/**
+ * Lift change from tilting the rotor against the oncoming air at speed. Nose below trim: the
+ * rotor meets the air at a flatter angle and lift drops at once, so the craft starts down.
+ * Nose above trim (a flare): air is driven up through the rotor and the craft balloons until
+ * the speed bleeds off.
+ */
+export function attitudeLift(pitch: number, kt: number): number {
+  return clamp(0.9 * (pitch - trimPitch(kt)), -0.35, 0.2) * smoothstep(15, 60, kt);
+}
+
+/** Ground cushion bonus: strongest below about 12 ft, gone above 25 ft or a few knots. */
+export function groundEffect(aglM: number, kt: number): number {
+  const byHeight = aglM <= 12 * FT ? 1 : 1 - smoothstep(12 * FT, 25 * FT, aglM);
+  return 0.1 * byHeight * (1 - smoothstep(3, 12, kt));
+}
+
+export function airDensityRatio(altM: number, tempF: number): number {
+  const altitude = Math.pow(Math.max(0.2, 1 - 2.25577e-5 * altM), 4.2559);
+  return altitude * ((459.67 + 76) / (459.67 + tempF));
+}
+
+// smooth pseudo-random turbulence from a few sine waves
+function noise(t: number, k: number): number {
+  return (Math.sin(t * 1.7 + k) + Math.sin(t * 2.9 + k * 2.3) * 0.6 + Math.sin(t * 5.3 + k * 4.1) * 0.3) / 1.9;
+}
+
+export interface StepEvents {
+  touchdown?: LandingResult;
+  liftoff?: boolean;
+  crash?: string;
+}
+
+export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: number): StepEvents {
+  const ev: StepEvents = {};
+  if (h.crashed) return ev;
+  h.time += dt;
+
+  // --- switches ---------------------------------------------------------
+  const fuelTotal = h.fuel[0] + h.fuel[1];
+  if (c.toggleEngine1) h.engOn[0] = !h.engOn[0] && fuelTotal > 0;
+  if (c.toggleEngine2) h.engOn[1] = !h.engOn[1] && fuelTotal > 0;
+  if (c.toggleRotor) {
+    h.rotorEngaged = !h.rotorEngaged;
+    if (!h.rotorEngaged) h.lever = 0; // collective is bottomed on disengage
+  }
+  for (let i = 0; i < 2; i++) {
+    h.eng[i] = clamp(h.eng[i] + (h.engOn[i] ? 0.17 : -0.25) * dt, 0, 1);
+  }
+
+  // --- collective -------------------------------------------------------
+  h.lever = clamp(h.lever + c.collective, 0, 1);
+  h.coll = lag(h.coll, h.lever, 0.6, dt);
+
+  // --- rotor speed --------------------------------------------------------
+  const [ux, uy, uz] = bodyUp(h);
+  const fhx = Math.sin(h.heading), fhz = -Math.cos(h.heading); // forward, horizontal
+  const rhx = Math.cos(h.heading), rhz = Math.sin(h.heading); // right, horizontal
+  const ax = h.vx - env.windX, ay = h.vy, az = h.vz - env.windZ; // air-relative velocity
+  const uf = ax * fhx + az * fhz;
+  const ur = ax * rhx + az * rhz;
+  const vh = Math.hypot(uf, ur);
+  const kt = vh / KT;
+  const inflow = Math.max(0, -ay) + 0.2 * vh;
+
+  if (h.rotorEngaged) {
+    const running = (h.engOn[0] ? h.eng[0] : 0) + (h.engOn[1] ? h.eng[1] : 0);
+    const oneEngine = h.engOn[0] !== h.engOn[1];
+    const power = 0.55 * running + (oneEngine ? 0.11 * running : 0);
+    const demand = 0.15 + 0.85 * h.coll;
+    const target = Math.min(1, Math.cbrt(Math.max(0, power / demand)));
+    h.rotor = lag(h.rotor, target, target < h.rotor ? 2.0 : 2.5, dt);
+  } else {
+    const drive = (0.3 / 19) * inflow;
+    const drag = 0.3 * h.rotor * h.rotor * (1 + 3 * h.coll) + 0.02;
+    h.rotor = Math.max(0, h.rotor + (drive - drag) * dt);
+    if (h.onGround) h.rotor = Math.max(0, h.rotor - 0.05 * dt);
+  }
+
+  // --- thrust -------------------------------------------------------------
+  const gnd = groundAt(env.world, h.x, h.z);
+  h.agl = Math.max(0, h.y - gnd.h);
+  const mass = massKg(h);
+  const weight = mass * G;
+  const rho = airDensityRatio(h.y, env.tempF);
+  const stall = smoothstep(0.3, 0.6, h.rotor);
+  let pitchEff = h.coll;
+  if (!h.rotorEngaged) pitchEff += clamp(inflow * 0.04, 0, 0.9); // windmilling rotor in autorotation
+  let thrust = THRUST_MAX * pitchEff * h.rotor * h.rotor * stall;
+  if (s.realisticFlight) {
+    thrust *= rho * (1 + translationalLift(kt) + groundEffect(h.agl, kt) + attitudeLift(h.pitch, kt) * Math.max(0, uy));
+  } else if (h.rotorEngaged) {
+    // Easy mode: the lever alone sets the climb rate around the hover point, reached within about
+    // a second. Pitch and bank never change the height; they only move the craft around.
+    const available = THRUST_MAX * EASY_LIFT * h.rotor * h.rotor * stall;
+    const hoverColl = weight / (THRUST_MAX * EASY_LIFT);
+    const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl); // full lever = maximum climb
+    const targetVy = clamp((h.coll - hoverColl) * perLever, -EASY_MAX_SINK, EASY_MAX_CLIMB);
+    thrust = clamp(mass * (G + (targetVy - h.vy) / EASY_CLIMB_TAU), 0, available);
+  } else {
+    thrust *= EASY_LIFT;
+  }
+
+  // --- forces ---------------------------------------------------------------
+  let fx: number, fy: number, fz: number;
+  if (s.realisticFlight) {
+    fx = thrust * ux;
+    fy = thrust * uy;
+    fz = thrust * uz;
+    // inflow: climbing reduces lift, sinking adds; this is what settles the climb rate
+    if (h.rotorEngaged) fy -= HEAVE_DAMPING * Math.min(thrust, weight) * ay;
+  } else {
+    // easy flight: lift is independent of attitude; tilt only drives horizontal motion
+    fx = thrust * ux;
+    fy = thrust;
+    fz = thrust * uz;
+  }
+  h.thrustRatio = fy / weight;
+  fy -= weight;
+  const q = 0.5 * 1.225 * rho;
+  const dragF = -q * 5.0 * uf * Math.abs(uf) - 0.01 * mass * uf;
+  const dragR = -q * 18 * ur * Math.abs(ur) - 0.08 * mass * ur;
+  fx += dragF * fhx + dragR * rhx;
+  fz += dragF * fhz + dragR * rhz;
+  fy += -q * 15 * ay * Math.abs(ay);
+
+  if (env.turbulence && !h.onGround && h.agl < 100 * FT) {
+    const amp = (1 - h.agl / (100 * FT)) * (0.25 + kt / 120);
+    fy += mass * 1.2 * amp * noise(h.time, 1);
+    h.roll += 1.5 * DEG * amp * noise(h.time, 7) * dt;
+  }
+
+  // --- attitude -------------------------------------------------------------
+  const canTilt = !h.onGround || h.thrustRatio > 0.9;
+  h.pitchRate = lag(h.pitchRate, -c.stickY * (s.realisticFlight ? 20 : 14) * DEG, 0.3, dt);
+  h.rollRate = lag(h.rollRate, c.stickX * (s.realisticFlight ? 45 : 30) * DEG, 0.3, dt);
+  if (canTilt && s.realisticFlight) {
+    // no limits: the craft can roll inverted or loop, and the physics decides whether it survives
+    rotateBody(h, h.pitchRate * dt, h.rollRate * dt);
+  } else if (canTilt) {
+    // easy: safe limits, eased into rather than hit
+    h.pitch += softLimit(h.pitch, h.pitchRate, EASY_PITCH_LIMIT, EASY_PITCH_LIMIT) * dt;
+    h.roll = lag(h.roll, c.stickX * EASY_BANK, 0.6, dt); // holding the stick holds a steady bank
+  } else {
+    h.pitch = lag(h.pitch, 0, 0.3, dt);
+    h.roll = lag(h.roll, 0, 0.3, dt);
+  }
+  // gentle detents so a keyboard pilot can find level flight
+  if (c.stickY === 0 && Math.abs(h.pitch) < 1.5 * DEG) h.pitch = lag(h.pitch, 0, 0.5, dt);
+  if (c.stickX === 0 && Math.abs(h.roll) < 2 * DEG) h.roll = lag(h.roll, 0, 0.5, dt);
+
+  // --- yaw: banked turns at speed, tail rotor in the hover --------------------
+  if (c.pedalStop) h.pedal = 0;
+  if (s.pedalMode === 'hold') {
+    // build up while held, die away when released
+    h.pedal = c.pedalHold !== 0 ? approach(h.pedal, c.pedalHold * PEDAL_MAX, PEDAL_BUILD, dt) : approach(h.pedal, 0, PEDAL_DECAY, dt);
+  } else {
+    h.pedal = clamp(h.pedal + c.pedalRight - c.pedalLeft, -PEDAL_MAX, PEDAL_MAX);
+  }
+  // Realistic: in forward flight the fin keeps the nose straight and the tail rotor only trims,
+  // so turning is done by banking. Easy: A and D turn the nose at any speed.
+  const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, kt) : 1;
+  if (s.realisticFlight && kt > 40) h.pedal = 0;
+  const bank = smoothstep(20, 45, kt);
+  // coordinated turn: g*tan(bank)/V up to 60 degrees, fading to nothing when inverted or vertical
+  const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
+  const turnRate = (bank * G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, 10);
+  const canYaw = !h.onGround || h.thrustRatio > 0.9;
+  const pedalTarget = canYaw ? h.pedal * PEDAL_STEP * pedalFade * stall : 0;
+  h.yawRate = lag(h.yawRate, pedalTarget, 0.35, dt);
+  if (canYaw) h.heading += turnRate * dt;
+  h.heading += h.yawRate * dt;
+
+  // --- integrate --------------------------------------------------------------
+  h.vx += (fx / mass) * dt;
+  h.vy += (fy / mass) * dt;
+  h.vz += (fz / mass) * dt;
+  h.x += h.vx * dt;
+  h.y += h.vy * dt;
+  h.z += h.vz * dt;
+
+  // --- fuel -------------------------------------------------------------------
+  let burn = 0; // gallons per hour
+  for (let i = 0; i < 2; i++) if (h.engOn[i]) burn += 15 + 95 * h.coll * h.rotor * h.eng[i];
+  if (burn > 0 && fuelTotal > 0) {
+    const used = (burn / 3600) * dt;
+    h.fuel[0] = Math.max(0, h.fuel[0] - (used * h.fuel[0]) / fuelTotal);
+    h.fuel[1] = Math.max(0, h.fuel[1] - (used * h.fuel[1]) / fuelTotal);
+    if (h.fuel[0] + h.fuel[1] <= 0) h.engOn = [false, false];
+  }
+
+  // --- ground contact -----------------------------------------------------------
+  const g2 = groundAt(env.world, h.x, h.z);
+  if (h.y <= g2.h) {
+    if (!h.onGround) {
+      const sink = -h.vy;
+      const speed = Math.hypot(h.vx, h.vz);
+      const attitude = Math.max(Math.abs(h.pitch), Math.abs(h.roll));
+      let result: LandingResult;
+      let reason = '';
+      if (s.realisticLanding) {
+        if (sink <= LIMITS.perfectSink && speed <= LIMITS.perfectSpeed && g2.slope <= LIMITS.maxSlope && attitude < 12 * DEG) result = 'perfect';
+        else if (sink <= LIMITS.hardSink && speed <= LIMITS.hardSpeed && g2.slope <= LIMITS.maxSlope && attitude < 18 * DEG) result = 'hard';
+        else result = 'crash';
+      } else {
+        result = sink <= LIMITS.easySink && speed <= LIMITS.easySpeed && g2.slope <= LIMITS.easySlope && attitude < 35 * DEG ? 'perfect' : 'crash';
+      }
+      if (result === 'crash') {
+        if (g2.slope > (s.realisticLanding ? LIMITS.maxSlope : LIMITS.easySlope)) reason = 'TRIED TO LAND ON A SLOPE';
+        else if (speed > (s.realisticLanding ? LIMITS.hardSpeed : LIMITS.easySpeed)) reason = 'HIT THE GROUND TOO FAST';
+        else if (attitude >= (s.realisticLanding ? 18 : 35) * DEG) reason = 'TOUCHED DOWN TILTED';
+        else reason = 'DESCENDED TOO FAST';
+        h.crashed = true;
+        h.crashReason = reason;
+        ev.crash = reason;
+      }
+      h.lastLanding = result;
+      ev.touchdown = result;
+      h.onGround = true;
+    }
+    h.y = g2.h;
+    h.vy = Math.max(0, h.vy);
+  }
+  if (h.onGround && !h.crashed) {
+    if (h.y > g2.h + 0.05 || h.thrustRatio > 1.0) {
+      if (h.thrustRatio > 1.0) {
+        h.onGround = false;
+        ev.liftoff = true;
+      }
+    } else {
+      // skids hold the aircraft; the wind and rotor push only once nearly airborne
+      const grip = h.thrustRatio > 0.95 ? 0.5 : 8;
+      h.vx *= Math.max(0, 1 - grip * dt);
+      h.vz *= Math.max(0, 1 - grip * dt);
+      h.vy = 0;
+      h.y = g2.h;
+    }
+  }
+  return ev;
+}
+
+// --- readouts for the instruments -------------------------------------------------
+
+export function airspeedKt(h: Heli, env: Env): number {
+  const ax = h.vx - env.windX, az = h.vz - env.windZ;
+  return (ax * Math.sin(h.heading) - az * Math.cos(h.heading)) / KT;
+}
+
+export function groundTrack(h: Heli): number {
+  return Math.atan2(h.vx, -h.vz);
+}
+
+export function vsiFpm(h: Heli): number {
+  return h.vy / FPM;
+}
+
+/** Torque per engine 0..1 as shown on the two T strips. */
+export function torque(h: Heli): [number, number] {
+  const running = (i: number) => h.engOn[i] && h.eng[i] > 0.5 && h.rotorEngaged;
+  const share = running(0) && running(1) ? 1 : 1.6;
+  return [0, 1].map((i) => (running(i) ? clamp(h.coll * h.rotor * share * h.eng[i], 0, 1) : 0)) as [number, number];
+}
+
+export function atBase(h: Heli, world: World) {
+  return baseAt(world, h.x, h.z);
+}

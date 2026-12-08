@@ -1,0 +1,100 @@
+// Where everything in the cockpit sits, in logical 320 x 200 coordinates.
+//
+// The cockpit is two layers:
+//   1. Art: everything that never moves (canopy, panel, housings, dial faces with their
+//      markings). Painted by code in cockpitArt.ts, or replaced by a painted image (ART_IMAGE).
+//   2. Live: needles, the attitude ball, bar fills, lamps, digits and the centre screen,
+//      drawn every frame into the slots below (cockpit.ts).
+//
+// For an artist: paint a 320 x 200 image (or any 16:10 multiple, e.g. 1280 x 800) with the
+// window and the centre screen (MFD_SCREEN, where the target camera shows) left transparent, and keep the slots below free of anything the live layer has to
+// draw over. Open the game with ?template to see the slots outlined over the current art.
+// A logical pixel is 1.2x taller than wide on screen, so a round dial of radius r spans
+// 2r wide and 2r/1.2 tall here.
+
+/**
+ * Set any of these to a path under public/, e.g. '/cockpit/front.png', to use painted art
+ * instead of code art for that view. Side views have no live slots apart from KEYPAD_DISPLAY.
+ */
+export const ART_IMAGES: Record<'front' | 'left' | 'right', string | null> = { front: null, left: null, right: null };
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+export interface Dial {
+  x: number;
+  y: number;
+  /** Face radius, horizontal (on-screen) logical pixels. */
+  r: number;
+}
+
+/** Where the line of sight (gunsight) sits on screen: the middle of the window above the panel. */
+export const VIEW_CENTRE_Y = 62;
+
+// ---- canopy
+export const TOP_BAR = { x1: 50, x2: 270, y: 6, h: 5 };
+/** Pillar centre lines: from the coaming up to the top bar, then on to the roof. */
+export const PILLARS: [number, number, number, number][] = [
+  [30, 134, 54, 8],
+  [54, 8, 44, 0],
+  [290, 134, 266, 8],
+  [266, 8, 276, 0],
+];
+export const COAMING = { y: 116, sideY: 150, inner: 50, lip: 9 };
+
+// ---- columns (x ranges), left to right
+//   wing 4-38 | bars & compass 42-80 | dials 82-120 | centre screen 121-199 | dials 200-238 | threat & nav 240-278 | wing 282-316
+
+export const DAMAGE_STRIP: Rect = { x: 95, y: 116, w: 130, h: 9 };
+
+export const BARS: Rect = { x: 42, y: 128, w: 39, h: 33 };
+export const BAR_SLOTS = { top: 137, h: 21, xs: [44, 49, 55, 60, 66, 71, 76], w: 4 };
+export const COMPASS_BOX: Rect = { x: 42, y: 164, w: 39, h: 33 };
+export const COMPASS: Dial = { x: 61.5, y: 180.5, r: 13 };
+
+export const DIAL_R = 15;
+export const AIRSPEED: Dial = { x: 101, y: 144, r: DIAL_R };
+export const ATTITUDE: Dial = { x: 101, y: 180, r: DIAL_R };
+export const ALTIMETER: Dial = { x: 219, y: 144, r: DIAL_R };
+export const VSI: Dial = { x: 219, y: 180, r: DIAL_R };
+
+export const MFD: Rect = { x: 121, y: 127, w: 78, h: 70 };
+export const MFD_TITLE: Rect = { x: 126, y: 129, w: 68, h: 8 };
+export const MFD_SCREEN: Rect = { x: 126, y: 139, w: 68, h: 40 };
+export const STORES: Rect = { x: 124, y: 182, w: 72, h: 13 };
+
+export const THREAT_BOX: Rect = { x: 240, y: 128, w: 39, h: 33 };
+export const THREAT: Dial = { x: 259.5, y: 144.5, r: 14 };
+export const NAV_BOX: Rect = { x: 240, y: 164, w: 39, h: 33 };
+
+export const LAMP_BOX: Rect = { x: 5, y: 152, w: 33, h: 40 };
+export const LAMP_R = { x: 9, y: 157 };
+export const LAMP_I = { x: 9, y: 172 };
+
+export const CLOCK_BOX: Rect = { x: 282, y: 152, w: 33, h: 40 };
+
+/** Dials sit on square plates with a screw in each corner; half-size of the plate beyond the face. */
+export const PLATE_MARGIN = 4;
+
+// ---- side views (Q and E): looking straight out of the side canopy.
+// Drawn for the left view with the nose to the right; the right view is the mirror image,
+// with its own console. The sill is low at the front and rises towards the rear.
+export const SIDE = {
+  sillRear: 108,
+  sillFront: 150,
+  rail: 8,
+  roofRear: 3,
+  roofFront: 12,
+  roof: 8,
+  /** Rear canopy frame, from the sill up to the roof. */
+  rearPillar: [30, 0] as [number, number],
+};
+/** Sill height at x, left-view coordinates (nose to the right). */
+export function sillY(x: number): number {
+  return SIDE.sillRear + ((SIDE.sillFront - SIDE.sillRear) * x) / 320;
+}
+/** Right console: keyboard unit display strip (live text). */
+export const KEYPAD_DISPLAY: Rect = { x: 36, y: 164, w: 64, h: 6 };
