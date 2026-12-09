@@ -1,9 +1,9 @@
 // Countryside detail that makes speed and direction readable from the cockpit:
-// ground patches, farmland, villages and towns, woods, hedgerows and power lines.
+// ground patches, farmland, villages and towns, and power lines.
 // It has its own random stream, so hills, roads and bases stay where they were.
 //
-// Houses are real buildings (solid, on the map). Trees, patches and power lines
-// are for the eye only: nothing collides with them or hides behind them.
+// Houses are real buildings (solid, on the map). Patches and power lines are
+// for the eye only: nothing collides with them.
 
 import { rng } from './math';
 import { HALF, SECTOR, terrainHeight, type Building, type Strip, type World, type XZ } from './terrain';
@@ -12,15 +12,6 @@ import { HALF, SECTOR, terrainHeight, type Building, type Strip, type World, typ
 export interface Patch {
   corners: [XZ, XZ, XZ, XZ];
   colour: number;
-}
-
-export interface Tree {
-  x: number;
-  y: number;
-  z: number;
-  /** Height in metres. */
-  h: number;
-  conifer: boolean;
 }
 
 export interface Pylon {
@@ -38,7 +29,6 @@ export interface Scenery {
   parcels: Patch[];
   /** Crop rows drawn on some parcels: 0..1. */
   rows: Patch[];
-  trees: Tree[];
   /** Each power line is a run of pylons. */
   lines: Pylon[][];
 }
@@ -78,7 +68,7 @@ export function addScenery(world: World): Scenery {
   const rand = rng(world.seed * 53 + 11);
   const anywhere = () => (rand() - 0.5) * (SECTOR - 600);
   const strips = [...world.roads, ...world.rivers];
-  const scenery: Scenery = { tufts: [], parcels: [], rows: [], trees: [], lines: [] };
+  const scenery: Scenery = { tufts: [], parcels: [], rows: [], lines: [] };
 
   // ---- villages and towns, mostly along the roads
   const roadPoints = world.roads
@@ -149,14 +139,7 @@ export function addScenery(world: World): Scenery {
     }
   }
 
-  // ---- farmland: blocks of parcels, some with crop rows, some edged with hedgerows
-  const addTree = (x: number, z: number, conifer: boolean, h = 7 + rand() * 7) => {
-    if (Math.abs(x) > HALF || Math.abs(z) > HALF) return;
-    if (nearBase(world, x, z, 120) || nearStrip(strips, x, z, 5)) return;
-    if (world.buildings.some((b) => Math.abs(b.x - x) < 16 && Math.abs(b.z - z) < 16)) return;
-    scenery.trees.push({ x, y: terrainHeight(world, x, z), z, h, conifer });
-  };
-
+  // ---- farmland: blocks of parcels, some with crop rows
   const farmAt = (cx: number, cz: number) => {
     const rot = rand() * Math.PI;
     const c = Math.cos(rot), s = Math.sin(rot);
@@ -176,9 +159,6 @@ export function addScenery(world: World): Scenery {
             scenery.rows.push(rect(rx, rz, 7, pl - 18, rot, colour === 3 || colour === 4 ? 0 : 1));
           }
         }
-        if (rand() < 0.2) {
-          for (let d = -pl / 2; d <= pl / 2; d += 16) addTree(...at(u - pw / 2, v + d), false, 5 + rand() * 4);
-        }
       }
     }
   };
@@ -190,37 +170,6 @@ export function addScenery(world: World): Scenery {
     }
   }
   for (let i = 0; i < FARMS; i++) farmAt(anywhere(), anywhere());
-
-  // ---- trees: woods on the flat, clumps on the hill sides, avenues along the roads
-  const wood = (cx: number, cz: number, radius: number, n: number, conifer: boolean) => {
-    for (let i = 0; i < n; i++) {
-      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * radius;
-      addTree(cx + Math.cos(a) * d, cz + Math.sin(a) * d, conifer);
-    }
-  };
-  for (let i = 0; i < 120; i++) wood(anywhere(), anywhere(), 40 + rand() * 110, 20 + Math.floor(rand() * 50), rand() < 0.4);
-  for (const hill of world.hills) {
-    const clumps = 4 + Math.floor(rand() * 4);
-    for (let i = 0; i < clumps; i++) {
-      const [vx, vz] = hill.verts[Math.floor(rand() * hill.verts.length)];
-      const t = 0.25 + rand() * 0.65; // from the peak toward a corner
-      wood(hill.cx + (vx - hill.cx) * t, hill.cz + (vz - hill.cz) * t, 25 + rand() * 55, 16 + Math.floor(rand() * 28), rand() < 0.75);
-    }
-  }
-  for (const road of world.roads) {
-    for (let i = 0; i < road.pts.length - 1; i++) {
-      if (rand() > 0.35) continue;
-      const a = road.pts[i], b = road.pts[i + 1];
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const nx = -(b[1] - a[1]) / len, nz = (b[0] - a[0]) / len;
-      for (let d = 0; d < len; d += 32) {
-        for (const side of [-1, 1]) {
-          const off = side * (road.width / 2 + 8);
-          addTree(a[0] + ((b[0] - a[0]) * d) / len + nx * off, a[1] + ((b[1] - a[1]) * d) / len + nz * off, false, 8 + rand() * 3);
-        }
-      }
-    }
-  }
 
   // ---- power lines: long, nearly straight runs of pylons across the sector
   const SPAN = 220;

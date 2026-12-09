@@ -332,7 +332,7 @@ export function generateWorld(seed: number): World {
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, scenery: { tufts: [], parcels: [], rows: [], trees: [], lines: [] } };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
   for (let c = 0; c < 14; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);

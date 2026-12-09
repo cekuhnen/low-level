@@ -4,7 +4,7 @@ import { createFlyingHeli, createHeli, noControls, stepHeli, airspeedKt, type En
 import { generateWorld, makeHill, type World } from './terrain';
 
 const DT = 1 / 60;
-const flat: World = { seed: 0, hills: [], roads: [], rivers: [], fields: [], buildings: [], bases: [], home: { name: '', x: 0, z: 0, w: 0, l: 0, friendly: true, forward: false }, grid: new Map(), scenery: { tufts: [], parcels: [], rows: [], trees: [], lines: [] } };
+const flat: World = { seed: 0, hills: [], roads: [], rivers: [], fields: [], buildings: [], bases: [], home: { name: '', x: 0, z: 0, w: 0, l: 0, friendly: true, forward: false }, grid: new Map(), scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
 const env = (world = flat): Env => ({ world, windX: 0, windZ: 0, tempF: 76, turbulence: false });
 const REAL: FlightSettings = { realisticFlight: true, realisticLanding: true, pedalMode: 'tap' };
 
@@ -417,4 +417,21 @@ describe('attitude limits', () => {
     const ev = run(h, 20, () => ({ stickX: 1 }));
     expect(ev.some((e) => e.crash)).toBe(true);
   });
+});
+
+describe('banked turn', () => {
+  for (const rollDeg of [45, 72]) {
+    it(`keeps turning for as long as a ${rollDeg} degree bank is held`, () => {
+      const h = createFlyingHeli(0, 0, 0, 2000, 100);
+      h.lever = h.coll = 0.9;
+      h.pitch = -6 * DEG;
+      h.roll = rollDeg * DEG;
+      for (let second = 0; second < 20; second++) {
+        const before = h.heading;
+        run(h, 1);
+        expect(Math.atan2(Math.sin(h.heading - before), Math.cos(h.heading - before))).toBeGreaterThan(5 * DEG); // heading wraps at 180
+        expect(Math.abs(airspeedKt(h, env()))).toBeGreaterThan(45);
+      }
+    });
+  }
 });

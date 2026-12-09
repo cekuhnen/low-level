@@ -386,6 +386,19 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   if (canYaw) h.heading += turnRate * dt;
   h.heading += h.yawRate * dt;
 
+  // In a banked turn the flight path comes round with the nose, so the craft does not end up
+  // sideways, lose its airspeed and stop turning while still banked. The turn then stands in for
+  // the sideways pull of the tilted rotor, which is taken out so it is not counted twice.
+  if (!h.onGround) {
+    const side = bank * Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
+    fx -= side * rhx;
+    fz -= side * rhz;
+    const c1 = Math.cos(turnRate * dt), s1 = Math.sin(turnRate * dt);
+    const tx = h.vx - env.windX, tz = h.vz - env.windZ;
+    h.vx = env.windX + tx * c1 - tz * s1;
+    h.vz = env.windZ + tx * s1 + tz * c1;
+  }
+
   // --- integrate --------------------------------------------------------------
   h.vx += (fx / mass) * dt;
   h.vy += (fy / mass) * dt;

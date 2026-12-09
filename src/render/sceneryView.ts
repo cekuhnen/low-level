@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { PAL } from './palette';
-import { PYLON_HEIGHT, type Patch, type Pylon, type Tree } from '../sim/scenery';
+import { PYLON_HEIGHT, type Patch, type Pylon } from '../sim/scenery';
 import type { Building, World } from '../sim/terrain';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -59,24 +59,6 @@ function instances(scene: THREE.Scene, geo: THREE.BufferGeometry, colour: string
   // spread over the whole sector, so culling the lot as one would never help
   mesh.frustumCulled = false;
   scene.add(mesh);
-}
-
-function addTrees(scene: THREE.Scene, trees: Tree[]) {
-  // unit trees: 1 m tall, standing on y = 0
-  const cone = new THREE.ConeGeometry(0.28, 0.9, 5);
-  cone.translate(0, 0.55, 0);
-  const crown = new THREE.OctahedronGeometry(0.36);
-  crown.scale(1, 1.05, 1);
-  crown.translate(0, 0.62, 0);
-  const trunk = new THREE.BoxGeometry(0.08, 0.34, 0.08);
-  trunk.translate(0, 0.16, 0);
-
-  const place = (t: Tree, i: number): Placement => ({ x: t.x, y: t.y - 0.4, z: t.z, turn: i * 2.4, sx: t.h, sy: t.h, sz: t.h });
-  const all = trees.map(place);
-  instances(scene, trunk, PAL.trunk, all);
-  instances(scene, cone, PAL.pine, all.filter((_, i) => trees[i].conifer));
-  instances(scene, crown, PAL.leafA, all.filter((_, i) => !trees[i].conifer && i % 2 === 0));
-  instances(scene, crown, PAL.leafB, all.filter((_, i) => !trees[i].conifer && i % 2 === 1));
 }
 
 /** A gabled roof over a 1 x 1 footprint, 1 high, ridge along z. */
@@ -160,46 +142,11 @@ function addPowerLines(scene: THREE.Scene, lines: Pylon[][]) {
   scene.add(wires);
 }
 
-/** Darker and lighter facets lying on the hill faces, so the slopes slide past visibly. */
-function addHillPatches(scene: THREE.Scene, world: World) {
-  const pos: number[][] = [[], []];
-  let n = 0;
-  // low-discrepancy numbers: even scatter without another random stream
-  const next = () => (++n * 0.6180339887) % 1;
-  for (const h of world.hills) {
-    const count = h.verts.length;
-    for (let i = 0; i < count; i++) {
-      const [x1, z1] = h.verts[i];
-      const [x2, z2] = h.verts[(i + 1) % count];
-      /** A point on this face: t from the peak down to the base, s across. */
-      const on = (t: number, s: number) => {
-        const bx = x1 + (x2 - x1) * s, bz = z1 + (z2 - z1) * s;
-        return [h.cx + (bx - h.cx) * t, h.h * (1 - t) + 0.35, h.cz + (bz - h.cz) * t];
-      };
-      for (let k = 0; k < 5; k++) {
-        const t = 0.2 + k * 0.15 + next() * 0.07;
-        const s = 0.08 + next() * 0.68;
-        const w = 0.08 + next() * 0.16;
-        pos[(n + k) % 2].push(...on(t, s), ...on(t + 0.09, s - 0.04), ...on(t + 0.06, s + w));
-      }
-    }
-  }
-  [PAL.hillDark, PAL.hillGreen].forEach((colour, i) => {
-    const m = lambert(colour);
-    m.polygonOffset = true;
-    m.polygonOffsetFactor = -2;
-    m.polygonOffsetUnits = -2;
-    scene.add(new THREE.Mesh(geometry(pos[i]), m));
-  });
-}
-
 export function addSceneryMeshes(scene: THREE.Scene, world: World) {
   const s = world.scenery;
   addPatches(scene, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
   addPatches(scene, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
   addPatches(scene, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
-  addHillPatches(scene, world);
-  addTrees(scene, s.trees);
   addSettlements(scene, world.buildings);
   addPowerLines(scene, s.lines);
 }
