@@ -57,14 +57,18 @@ const CLUTTER_RANGE = 1200;
 const HELI_RADIUS = 5;
 const ROUND_SPEED = 1000;
 const BURST = 10;
+/** A ZSU-23-4 empties more rounds per burst than a bunker's gun (arcade mode). */
+const ZSU_BURST = 20;
+/** Chance a connecting bunker round counts: a rifle-calibre MG hurts far less than 23 mm. */
+const MG_HARM = 0.3;
 /** Seconds between the rounds of a bunker's machine gun, about 600 a minute. */
 const MG_GAP = 0.1;
 /** The long burst: how long, rounds a second, and the pause after it, seconds. */
 const LONG_BURST = 2.5;
 const LONG_RATE = 20;
-const LONG_PAUSE = 2.5;
+const LONG_PAUSE = 1.5;
 /** Chance a connecting round of a long burst counts: far more rounds connect, similar harm. */
-const LONG_HARM = 0.08;
+const LONG_HARM = 0.12;
 /** Scatter of the stream, radians: tight, and a little wider on a fast mover. */
 const LONG_SPREAD = 0.0025;
 const LONG_SPREAD_FAST = 0.0015;
@@ -211,7 +215,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
         st.aimV = [...hv] as Vec3;
         callAaa(c, h, uc, dist, 'TRIPLE A');
       } else if (t.weapon === 'gun') {
-        st.burst = BURST;
+        st.burst = u.kind === 'zsu' ? ZSU_BURST : BURST;
         st.owed = MG_GAP;
         c.events.push({ sound: u.kind === 'bunker' ? 'mg' : 'enemyGun', p: uc });
       } else {
@@ -225,7 +229,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       st.owed -= MG_GAP;
       st.burst--;
       // lead the target; a fast mover is harder to hit
-      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0);
+      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, u.kind === 'bunker' ? MG_HARM : undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0);
     }
     if (st.clip > 0) {
       if (!st.seen) st.clip = 0;

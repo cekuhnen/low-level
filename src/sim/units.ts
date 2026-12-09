@@ -59,7 +59,7 @@ export interface Threat {
 }
 
 export const THREATS: Partial<Record<UnitKind, Threat>> = {
-  zsu: { weapon: 'gun', track: 'radar', range: 2500, trackTime: 6, reload: 2.5, ammo: Infinity },
+  zsu: { weapon: 'gun', track: 'radar', range: 2500, trackTime: 6, reload: 1.5, ammo: Infinity },
   s60: { weapon: 'flak', track: 'radar', range: 4000, trackTime: 7, reload: 4.5, ammo: Infinity, reach: 1.6 },
   bunker: { weapon: 'gun', track: 'optical', range: 2000, trackTime: 8, reload: 3, ammo: Infinity },
   sa9: { weapon: 'sam', track: 'optical', seeker: 'fair', range: 4200, trackTime: 9, reload: 12, ammo: 4 },
