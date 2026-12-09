@@ -59,7 +59,7 @@ export interface CockpitState {
   heli: Heli;
   env: Env;
   world: World;
-  crtMode: 'tads' | 'map' | 'msg';
+  crtMode: 'tads' | 'map' | 'down' | 'msg';
   message: string;
   /** Seconds since the message came in. */
   messageAge: number;
@@ -74,6 +74,8 @@ export interface CockpitState {
   clock: number; // seconds
   /** Logical pixels per unit of tan(angle) from the line of sight, matching the 3D camera. */
   pxPerTan: number;
+  /** Metres per pixel on the cockpit map. */
+  mapScale: number;
   /** Draw HUD symbols in the window above the panel. */
   windowHud: boolean;
   /** The 1989 sight: plain cross, boxes round targets, TARGET on the prompt line. */
@@ -365,7 +367,7 @@ const MESSAGE_SECONDS = 6;
 function drawMfd(g: Gfx, s: CockpitState) {
   const blink = Math.floor(s.clock * 2.5) % 2 === 0;
   const tx = MFD_TITLE.x + MFD_TITLE.w / 2;
-  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? 'MAP' : 'MESSAGE';
+  const title = s.crtMode === 'tads' ? 'TADS' : s.crtMode === 'map' ? `MAP ${s.mapScale}M` : s.crtMode === 'down' ? 'BELOW' : 'MESSAGE';
   if (s.unread && s.crtMode !== 'msg') {
     // the prompt line lights up, as in the original
     const t = MFD_TITLE;
@@ -381,9 +383,10 @@ function drawMfd(g: Gfx, s: CockpitState) {
   }
   const r = MFD_SCREEN;
   if (s.crtMode === 'tads') drawTadsPage(g, s);
+  else if (s.crtMode === 'down') drawBelowPage(g);
   else if (s.crtMode === 'map') {
     const h = s.heli;
-    const v = { ...r, cx: h.x, cz: h.z, scale: 30 };
+    const v = { ...r, cx: h.x, cz: h.z, scale: s.mapScale };
     drawTerrainMap(g, s.world, v, PAL.grass);
     drawTroops(g, v, s.troops ?? [], s.clock);
     g.clip(r.x, r.y, r.w, r.h, () => {
@@ -405,6 +408,16 @@ function drawMfd(g: Gfx, s: CockpitState) {
   }
   // scanlines over the screen
   for (let y = r.y + 1; y < r.y + r.h; y += 2) g.rect(r.x, y, r.w, 0.35, 'rgba(0,0,0,0.25)');
+}
+
+/** Downward camera page: the picture is rendered underneath; this adds the nose mark and a ring. */
+function drawBelowPage(g: Gfx) {
+  const r = MFD_SCREEN;
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  g.rect(r.x, r.y, r.w, r.h, 'rgba(10,60,25,0.18)');
+  g.line(cx - 4, cy, cx + 4, cy, TADS_GREEN, 0.5);
+  g.line(cx, cy - 4, cx, cy + 4, TADS_GREEN, 0.5);
+  g.text('NOSE', cx, r.y + 2, TADS_GREEN, 'small', 'center');
 }
 
 /** Target camera page: the picture is rendered underneath; this adds tint, reticle and text. */

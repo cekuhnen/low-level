@@ -101,6 +101,8 @@ export class WorldView {
   readonly camera = new THREE.PerspectiveCamera(50, 3, 0.5, 30000);
   /** Target camera for the centre screen. */
   readonly tads = new THREE.PerspectiveCamera(10, 1.7, 1, 30000);
+  /** Camera under the helicopter, looking straight down, for the centre screen. */
+  readonly below = new THREE.PerspectiveCamera(70, 1.7, 0.5, 30000);
   readonly combat: CombatView;
   private ambient = new THREE.AmbientLight(0xffffff, 1.6);
   private sun = new THREE.DirectionalLight(0xffffff, 1.9);
@@ -202,6 +204,16 @@ export class WorldView {
       t.fov = 6;
     }
     t.updateProjectionMatrix();
+  }
+
+  /** Point the downward camera: straight down from the helicopter, the nose at the top of the screen. */
+  updateBelow(x: number, y: number, z: number, heading: number, aspect: number) {
+    const b = this.below;
+    b.position.set(x, y + 30, z);
+    b.aspect = aspect;
+    b.up.set(Math.sin(heading), 0, -Math.cos(heading));
+    b.lookAt(x, 0, z);
+    b.updateProjectionMatrix();
   }
 
   /** Light the world for day, night or the infrared camera. Cheap to call every frame. */

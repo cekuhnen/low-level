@@ -37,6 +37,9 @@ const COLLECTIVE_SLOW = 0.06;
 const COLLECTIVE_FAST = 0.25;
 const COLLECTIVE_TAP = 0.008;
 /** Keys handled as single presses inside the simulation step. */
+/** Metres per pixel on the cockpit map, from closest to widest. */
+const MAP_SCALES = [4, 8, 15, 30, 60, 120];
+
 const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
@@ -67,7 +70,9 @@ export class Game {
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
   private look: -1 | 0 | 1 = 0;
-  private crtMode: 'tads' | 'map' | 'msg' = 'msg';
+  private crtMode: 'tads' | 'map' | 'down' | 'msg' = 'msg';
+  /** Zoom step of the small map: metres per pixel is MAP_SCALES[mapZoom]. */
+  private mapZoom = 3;
   private message = '';
   private messageAt = 0;
   private unread = false;
@@ -262,8 +267,10 @@ export class Game {
           else if (code === 'KeyE') this.look = 1;
           else if (code === 'KeyR') this.look = 0;
           else if (code === 'KeyZ') this.toggleHover();
+          else if (code === 'Equal') this.mapZoom = Math.max(0, this.mapZoom - 1);
+          else if (code === 'Minus') this.mapZoom = Math.min(MAP_SCALES.length - 1, this.mapZoom + 1);
           else if (code === 'KeyN') {
-            this.crtMode = this.crtMode === 'tads' ? 'map' : this.crtMode === 'map' ? 'msg' : 'tads';
+            this.crtMode = ({ tads: 'map', map: 'down', down: 'msg', msg: 'tads' } as const)[this.crtMode];
             if (this.crtMode === 'msg') this.unread = false;
           }
           break;
@@ -640,6 +647,10 @@ export class Game {
       d.renderInset(this.view.scene, this.view.tads, MFD_SCREEN);
       if (this.night) this.view.setLook('night');
     }
+    if (!hud && this.look === 0 && this.crtMode === 'down') {
+      this.view.updateBelow(h.x, h.y, h.z, h.heading, d.aspect(MFD_SCREEN));
+      d.renderInset(this.view.scene, this.view.below, MFD_SCREEN);
+    }
     const g = d.begin2D();
     const state: CockpitState = {
       heli: h,
@@ -657,6 +668,7 @@ export class Game {
       targeting,
       flash: this.flash,
       clock: h.time,
+      mapScale: MAP_SCALES[this.mapZoom],
       pxPerTan,
       windowHud: this.settings.windowHud,
       classicSight: this.settings.classicSight,
