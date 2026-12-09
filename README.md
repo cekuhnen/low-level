@@ -1,0 +1,51 @@
+# LOW LEVEL
+
+An AH-64A attack helicopter sim that runs in your browser.
+
+## [▶ Play it now](https://cekuhnen.github.io/low-level/)
+
+Nothing to install. You need a keyboard.
+
+## Getting into the air
+
+1. On the title screen, press any key.
+2. In the pilot roster, pick an empty slot, press **Enter**, type a name and press **Enter** to save it. Press **Enter** once more to fly as that pilot.
+3. Press **Enter** to move through assignment, mission orders and arming.
+4. On the transit screen, press **Space** to man the aircraft.
+5. In the cockpit, press **1** and **2** to start the engines.
+6. When the radio asks, press **3** to engage the rotor.
+7. Once the rotor is up to speed, hold **W** to raise the collective and lift off (**Shift + W** is faster).
+
+Press **P** in flight to pause and see the controls.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| Arrows | Cyclic: pitch and roll |
+| W / S | Collective up / down (with Shift: fast) |
+| A / D / X | Tail rotor left / right / stop |
+| Z | Hover hold |
+| 1, 2 | Port / starboard engine |
+| 3 | Rotor engage / disengage |
+| Space | Lock target / fire |
+| Tab | Next target (Shift + Tab: previous) |
+| 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun |
+| F / C | Flare / chaff (with Shift: jammer) |
+| Q / R / E | Look left / ahead / right |
+| N | Comms / camera screen |
+| M | Sector map |
+| H / U | Full HUD view / window HUD |
+| V / O | Sound / retro pixel look |
+| P or Esc | Pause |
+
+## Running it on your own computer
+
+With [Node.js](https://nodejs.org/) 24 installed:
+
+```bash
+npm install
+npm run dev
+```
+
+Then open the address it prints.
