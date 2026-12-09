@@ -84,6 +84,20 @@ describe('enemy fire', () => {
     expect(c.damage.hits + (c.hitAt > 0 ? 1 : 0)).toBeGreaterThan(0);
   });
 
+  it('a bunker sometimes launches one of its two shoulder missiles, never closer than 1 km', () => {
+    const far = setup([['bunker', 0, -1800]], 60);
+    let fired = 0;
+    for (let t = 0; t < 600; t += DT) {
+      far.c.threats[0].cool = Math.min(far.c.threats[0].cool, 0);
+      enemies(far.c, far.h, far.world, DT);
+      fired = 2 - far.c.threats[0].sam;
+    }
+    expect(fired).toBe(2);
+    const near = setup([['bunker', 0, -800]], 60);
+    for (let t = 0; t < 120; t += DT) enemies(near.c, near.h, near.world, DT);
+    expect(near.c.threats[0].sam).toBe(2);
+  });
+
   it('a bunker rattles out ten rounds a tenth of a second apart, with its own sound', () => {
     const { c, h, world } = setup([['bunker', 0, -1200]], 60);
     const shots: number[] = [];

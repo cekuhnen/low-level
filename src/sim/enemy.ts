@@ -57,6 +57,9 @@ const CLUTTER_RANGE = 1200;
 const HELI_RADIUS = 5;
 const ROUND_SPEED = 1000;
 const BURST = 10;
+/** A bunker's shoulder-launched SAM: chance per engagement, and the nearest range it is used at, metres. */
+const BUNKER_SAM_CHANCE = 0.25;
+const BUNKER_SAM_MIN = 1000;
 /** A ZSU-23-4 empties more rounds per burst than a bunker's gun (arcade mode). */
 const ZSU_BURST = 20;
 /** Chance a connecting bunker round counts: a rifle-calibre MG hurts far less than 23 mm. */
@@ -119,6 +122,8 @@ export interface ThreatState {
   track: number;
   cool: number;
   ammo: number;
+  /** Shoulder-launched missiles left in a bunker. */
+  sam: number;
   burst: number;
   seen: boolean;
   /** Rounds fired by a ZSU-23-4, to pick out the tracers. */
@@ -144,7 +149,7 @@ export interface EnemyMissile {
 }
 
 export function createThreatStates(units: Unit[]): ThreatState[] {
-  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, burst: 0, seen: false, shots: 0, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
+  return units.map((u) => ({ track: 0, cool: 0, ammo: THREATS[u.kind]?.ammo ?? 0, sam: u.kind === 'bunker' ? 2 : 0, burst: 0, seen: false, shots: 0, stream: 0, owed: 0, aimV: [0, 0, 0] as Vec3, clip: 0, clipT: 0, shotAt: -99 }));
 }
 
 export function heliCentre(h: Heli): Vec3 {
@@ -214,6 +219,9 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
         st.owed = 1;
         st.aimV = [...hv] as Vec3;
         callAaa(c, h, uc, dist, 'TRIPLE A');
+      } else if (u.kind === 'bunker' && st.sam > 0 && dist > BUNKER_SAM_MIN && c.rand() < BUNKER_SAM_CHANCE) {
+        st.sam--;
+        launchMissile(c, h, uc, hc, 'poor');
       } else if (t.weapon === 'gun') {
         st.burst = u.kind === 'zsu' ? ZSU_BURST : BURST;
         st.owed = MG_GAP;
