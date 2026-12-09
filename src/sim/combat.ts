@@ -194,6 +194,11 @@ const ROUNDS_PER_BURST = 20;
 const JAM_PAUSE = 0.4;
 /** The M230 chain gun: 625 rounds a minute, a heavy steady chug. */
 const GUN_RATE = 625 / 60;
+/** Chain gun dispersion (1 sigma, radians) at 1.5 km: 3 mrad, about 4.5 m across a truck at that range. */
+const GUN_SIGMA_FAR = 0.003;
+const GUN_SIGMA_RANGE = 1500;
+/** Share of that spread left at point blank: the closer the target, the tighter the rounds group. */
+const GUN_SIGMA_NEAR = 0.3;
 const ROCKET_SPEED = 600;
 const ROCKET_LIFE = 3.5;
 /** Hydra 70s are an area weapon, but a pair should land a few metres apart, not tens. */
@@ -223,6 +228,10 @@ const HELLFIRE_KICK_UP = 5 * DEG;
 const SIDEWINDER_SPEED = 800;
 const SIDEWINDER_TURN = 0.9;
 const SIDEWINDER_FUSE = 9;
+/** Off the rail it flies straight for this long while the motor builds speed; the fins have no bite yet. */
+const SIDEWINDER_COAST = 0.35;
+/** Then the turn rate comes up with its speed, reaching the full rate after this many more seconds. */
+const SIDEWINDER_BITE = 1.1;
 const GUN_AZIMUTH = 95 * DEG;
 
 type Hit = 'round' | 'rocket' | 'hellfire' | 'sidewinder';
@@ -697,12 +706,18 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRocke
   }
 }
 
+/** Angular spread of the burst at a given range; off-axis turret angles add to it (0..1 of the traverse). */
+export function gunSigma(range: number, offAxis = 0): number {
+  const r = Math.min(1.5, Math.max(0, range / GUN_SIGMA_RANGE));
+  return GUN_SIGMA_FAR * (GUN_SIGMA_NEAR + (1 - GUN_SIGMA_NEAR) * r) * (1 + 1.5 * offAxis);
+}
+
 function spawnRound(c: Combat, h: Heli, world: World, look: -1 | 0 | 1) {
   const nose = viewAxes(h, 0);
   const eye = eyePos(h);
   const origin = add(add(eye, nose.fwd, 3), nose.up, -2.5);
   let dir = viewAxes(h, look).fwd;
-  let sigma = 0.003;
+  let sigma = gunSigma(1000);
   // slaved to the lock while the target is within the turret's reach
   const target = c.lock !== null ? c.units[c.lock] : null;
   if (target && target.alive) {
@@ -711,14 +726,16 @@ function spawnRound(c: Combat, h: Heli, world: World, look: -1 | 0 | 1) {
     const a = viewAngles(nose, d);
     if (Math.abs(a.h) <= GUN_AZIMUTH) {
       dir = aimFrom(origin, tc, [h.vx, h.vy, h.vz], ROUND_SPEED, G);
-      sigma = 0.0025 + 0.006 * (Math.abs(a.h) / GUN_AZIMUTH);
+      sigma = gunSigma(len(d), Math.abs(a.h) / GUN_AZIMUTH);
     }
   } else if (look === 0) {
     // unlocked, the gun is laid on the crosshair at the sight range
-    dir = aimFrom(origin, sightPoint(c, h, world), [h.vx, h.vy, h.vz], ROUND_SPEED, G);
+    const at = sightPoint(c, h, world);
+    dir = aimFrom(origin, at, [h.vx, h.vy, h.vz], ROUND_SPEED, G);
+    sigma = gunSigma(len(sub(at, origin)));
   } else {
     const a = viewAngles(nose, dir);
-    sigma = 0.003 + 0.01 * Math.min(1, Math.abs(a.h) / GUN_AZIMUTH);
+    sigma = gunSigma(1000, Math.abs(a.h) / GUN_AZIMUTH);
   }
   dir = scatter(c.rand, dir, nose, sigma);
   c.rounds.push({ p: origin, v: add([h.vx, h.vy, h.vz], dir, ROUND_SPEED), life: ROUND_LIFE });
@@ -804,7 +821,9 @@ function guideSidewinder(c: Combat, m: Missile, dt: number) {
     const tgo = len(sub(tc, m.p)) / speed;
     const a = t.air;
     const lead: Vec3 = a ? add(tc, [a.vx, a.vy, a.vz], tgo) : tc;
-    dir = turnToward(dir, norm(sub(lead, m.p)), SIDEWINDER_TURN * dt);
+    // steering authority follows airspeed: none off the rail, full once it has got up to speed
+    const bite = Math.min(1, Math.max(0, ((m.age ?? 0) - SIDEWINDER_COAST) / SIDEWINDER_BITE));
+    dir = turnToward(dir, norm(sub(lead, m.p)), SIDEWINDER_TURN * bite * dt);
   }
   m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
 }

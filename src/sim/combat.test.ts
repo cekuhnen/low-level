@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, type Combat, type CombatInput, type Weapon } from './combat';
+import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
@@ -447,5 +447,14 @@ describe('weapon accuracy for the TADS box', () => {
     expect(weaponAccuracy('hellfire', 3000, 0, false)).toBe(3);
     expect(weaponAccuracy('sidewinder', 3000, 0, false)).toBe(0);
     expect(weaponAccuracy('sidewinder', 3000, 0, true)).toBe(3);
+  });
+});
+
+describe('chain gun dispersion', () => {
+  it('is about 4.5 m across at 1.5 km and tightens as the range closes', () => {
+    expect(gunSigma(1500) * 1500).toBeCloseTo(4.5, 1);
+    expect(gunSigma(500)).toBeLessThan(gunSigma(1500));
+    expect(gunSigma(500) * 500).toBeLessThan(1.5);
+    expect(gunSigma(50) * 50).toBeLessThan(0.1);
   });
 });
