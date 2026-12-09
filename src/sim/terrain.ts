@@ -7,6 +7,7 @@
 // on the origin and divided into 12 x 12 grid cells of 1.2 km.
 
 import { DEG, clamp, rng } from './math';
+import { addScenery, type Scenery } from './scenery';
 
 export const SECTOR = 14400;
 export const HALF = SECTOR / 2;
@@ -41,7 +42,7 @@ export interface Field {
   shade: number; // 0..2, which field colour
 }
 
-export type BuildingKind = 'hangar' | 'tower' | 'barracks' | 'house' | 'tank';
+export type BuildingKind = 'hangar' | 'tower' | 'barracks' | 'house' | 'tank' | 'block' | 'church';
 
 export interface Building {
   x: number;
@@ -75,6 +76,7 @@ export interface World {
   bases: Base[];
   home: Base;
   grid: Map<number, Hill[]>;
+  scenery: Scenery;
 }
 
 export interface Ground {
@@ -330,7 +332,7 @@ export function generateWorld(seed: number): World {
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, scenery: { tufts: [], parcels: [], rows: [], trees: [], lines: [] } };
   for (let c = 0; c < 14; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
@@ -343,5 +345,6 @@ export function generateWorld(seed: number): World {
       buildings.push({ x, z, w: 10 + rand() * 8, l: 8 + rand() * 6, h: 5 + rand() * 3, rot: rand() * Math.PI, kind: 'house', friendly: true });
     }
   }
+  world.scenery = addScenery(world);
   return world;
 }

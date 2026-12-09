@@ -8,6 +8,7 @@ import { PAL } from './palette';
 import type { Heli } from '../sim/flight';
 import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
+import { addSceneryMeshes } from './sceneryView';
 
 const EYE_HEIGHT = 2.4;
 
@@ -48,14 +49,6 @@ function buildingMesh(b: Building): THREE.Object3D {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(b.w / 2, b.w / 2, b.h, 8), wall);
     m.position.y = b.h / 2;
     group.add(m);
-  } else if (b.kind === 'house') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h * 0.65, b.l), wall);
-    body.position.y = (b.h * 0.65) / 2;
-    const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.01, b.l * 0.6, b.h * 0.35, 4, 1), roof);
-    ridge.rotation.y = Math.PI / 4;
-    ridge.scale.set(b.w / b.l, 1, 1);
-    ridge.position.y = b.h * 0.65 + (b.h * 0.35) / 2;
-    group.add(body, ridge);
   } else {
     const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.l), wall);
     m.position.y = b.h / 2;
@@ -182,7 +175,10 @@ export class WorldView {
     hills.renderOrder = 0;
     scene.add(hills);
 
-    for (const b of world.buildings) scene.add(buildingMesh(b));
+    for (const b of world.buildings) {
+      if (b.kind !== 'house' && b.kind !== 'block' && b.kind !== 'church') scene.add(buildingMesh(b));
+    }
+    addSceneryMeshes(scene, world);
     this.combat = new CombatView(scene);
     this.camera.layers.enable(EYE_LAYER);
   }
