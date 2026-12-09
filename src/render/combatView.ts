@@ -357,6 +357,7 @@ export class CombatView {
     this.enemyTracers.begin();
     this.enemyGlow.begin();
     for (const r of c.enemyRounds) {
+      if (r.dark) continue;
       // the burning tracer: still a point of light far off and coming straight at you
       const streak = this.enemyGlow.next();
       streak.position.set(r.p[0], r.p[1], r.p[2]);

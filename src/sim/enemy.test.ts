@@ -143,6 +143,37 @@ describe('enemy fire', () => {
     expect(c.damage.hits).toBeGreaterThan(1);
   });
 
+  it('only one ZSU round in four is a tracer', () => {
+    for (const realistic of [false, true]) {
+      const { c, h, world } = setup([['zsu', 0, -1500]], 60);
+      const fired = new Set<Combat['enemyRounds'][number]>();
+      for (let t = 0; t < 15; t += DT) {
+        enemies(c, h, world, DT, realistic);
+        for (const r of c.enemyRounds) fired.add(r);
+      }
+      const lit = [...fired].filter((r) => !r.dark).length;
+      expect(fired.size).toBeGreaterThan(20);
+      expect(lit / fired.size).toBeCloseTo(0.25, 1);
+    }
+  });
+
+  it('most S-60 shells burst between the gun and you', () => {
+    const { c, h, world } = setup([['s60', 0, -2000]], 100);
+    let ahead = 0;
+    let all = 0;
+    for (let t = 0; t < 200; t += DT) {
+      c.blasts = [];
+      c.damage = createDamage();
+      enemies(c, h, world, DT);
+      for (const b of c.blasts.filter((x) => x.kind === 'flak')) {
+        all++;
+        if (b.p[2] < h.z) ahead++;
+      }
+    }
+    expect(all).toBeGreaterThan(50);
+    expect(ahead / all).toBeGreaterThan(0.7);
+  });
+
   it('S-60 shells burst where you were if you turn away', () => {
     const { c, h, world } = setup([['s60', 0, -2000]], 100);
     for (let t = 0; t < 15 && c.shells.length === 0; t += DT) enemies(c, h, world, DT);

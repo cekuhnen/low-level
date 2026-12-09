@@ -55,6 +55,8 @@ export interface Round {
   life: number;
   /** Chance an enemy round that connects counts as a hit; unset means it always does. */
   harm?: number;
+  /** An enemy round without a tracer: it flies and hits, but is not seen. */
+  dark?: boolean;
 }
 
 /** A heavy anti-aircraft shell on its way: it bursts where and when its fuze was set. */
