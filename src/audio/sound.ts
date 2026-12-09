@@ -8,8 +8,9 @@
 // - Tail rotor: a fast buzz from a second, quicker loop.
 // - Wind: rushing air growing with airspeed.
 //
-// - Weapons: cannon bursts, rocket and missile launches, impacts and explosions, each a short
-//   buffer rendered once. Distant bangs arrive late (sound travels 340 m/s) and quieter.
+// - Weapons: cannon and machine gun bursts, rocket and missile launches, impacts and explosions, each a short
+//   buffer rendered once. Distant bangs arrive late (sound travels 340 m/s) and quieter; the
+//   bunker's machine gun is only quieter, so you hear it as its tracers leave.
 //
 // Browsers block audio until the user interacts, so this starts on the first key press.
 
@@ -88,6 +89,13 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
     const u = t - k * 0.0167;
     return gunLp(n, 3000) * 3 * Math.exp(-u / 0.004) + Math.sin(2 * Math.PI * 95 * u) * Math.exp(-u / 0.012) * 0.7;
   });
+  // bunker machine gun: ten separate reports, in step with its tracers (MG_GAP in enemy.ts)
+  const mgLp = onePole(sr);
+  const mg = render(ctx, 1.1, 29, (t, n) => {
+    const k = Math.min(9, Math.floor(t / 0.1));
+    const u = t - k * 0.1;
+    return mgLp(n, 1800) * 3.5 * Math.exp(-u / 0.012) + Math.sin(2 * Math.PI * 80 * u) * Math.exp(-u / 0.025) * 0.8;
+  });
   // launches: a roaring hiss that falls away
   const launch = (seconds: number, seed: number) => {
     const lp = onePole(sr);
@@ -119,6 +127,7 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
     impact,
     explosion: bang(1.8, 25, 420),
     enemyGun,
+    mg,
     launch: launch(1.2, 28),
     hit,
     decoy,
@@ -294,7 +303,7 @@ export class Sound {
     src.playbackRate.value = near ? 1 : 0.9 + Math.random() * 0.2;
     src.connect(g);
     g.connect(this.master);
-    src.start(ctx.currentTime + (near ? 0 : distance / 340));
+    src.start(ctx.currentTime + (near || kind === 'mg' ? 0 : distance / 340));
   }
 
   setEnabled(on: boolean) {

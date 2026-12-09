@@ -57,6 +57,8 @@ const CLUTTER_RANGE = 1200;
 const HELI_RADIUS = 5;
 const ROUND_SPEED = 1000;
 const BURST = 10;
+/** Seconds between the rounds of a bunker's machine gun, about 600 a minute. */
+const MG_GAP = 0.1;
 /** The long burst: how long, rounds a second, and the pause after it, seconds. */
 const LONG_BURST = 2.5;
 const LONG_RATE = 20;
@@ -210,13 +212,17 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
         callAaa(c, h, uc, dist, 'TRIPLE A');
       } else if (t.weapon === 'gun') {
         st.burst = BURST;
-        c.events.push({ sound: 'enemyGun', p: uc });
+        st.owed = MG_GAP;
+        c.events.push({ sound: u.kind === 'bunker' ? 'mg' : 'enemyGun', p: uc });
       } else {
         st.ammo--;
         launchMissile(c, h, uc, hc, t.seeker ?? 'poor');
       }
     }
-    if (st.burst > 0) {
+    // a machine gun rattles its burst out round by round; the cannon get theirs off at once
+    if (st.burst > 0 && u.kind === 'bunker') st.owed += dt;
+    if (st.burst > 0 && (u.kind !== 'bunker' || st.owed >= MG_GAP - 1e-6)) {
+      st.owed -= MG_GAP;
       st.burst--;
       // lead the target; a fast mover is harder to hit
       fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0);

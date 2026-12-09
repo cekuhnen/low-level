@@ -84,6 +84,21 @@ describe('enemy fire', () => {
     expect(c.damage.hits + (c.hitAt > 0 ? 1 : 0)).toBeGreaterThan(0);
   });
 
+  it('a bunker rattles out ten rounds a tenth of a second apart, with its own sound', () => {
+    const { c, h, world } = setup([['bunker', 0, -1200]], 60);
+    const shots: number[] = [];
+    let sound = '';
+    for (let t = 0; t < 30 && shots.length < 10; t += DT) {
+      const left = c.threats[0].burst;
+      enemies(c, h, world, DT);
+      if (c.events.some((e) => e.sound === 'mg')) sound = 'mg';
+      if (c.threats[0].burst < left || (left === 0 && c.threats[0].burst > 0)) shots.push(c.time);
+    }
+    expect(sound).toBe('mg');
+    expect(shots.length).toBe(10);
+    expect(shots[9] - shots[0]).toBeCloseTo(0.9, 1);
+  });
+
   it('in realistic mode the ZSU fires a long stream and calls it out', () => {
     const { c, h, world } = setup([['zsu', 0, -1200]], 60);
     let most = 0;

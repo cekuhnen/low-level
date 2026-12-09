@@ -89,7 +89,7 @@ export interface Blast {
   life: number;
 }
 
-export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'launch' | 'hit' | 'decoy';
+export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy';
 
 export interface CombatEvent {
   sound: CombatSound;
