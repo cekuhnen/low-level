@@ -16,9 +16,22 @@ export const TREE_H = 14;
 
 export type TerrainKind = 'classic' | 'rugged';
 
-export const SECTOR = 14400;
-export const HALF = SECTOR / 2;
-export const CELL = SECTOR / 12;
+/** Sector size against the 14.4 km base: 1, or 2 for the bigger test map (`?sector=2`). */
+export let SCALE = 1;
+export let SECTOR = 14400;
+export let HALF = SECTOR / 2;
+export let CELL = SECTOR / 12;
+/** Content multiplier: the sector's area against the base. */
+export let AREA = 1;
+
+/** Resize the sector before the world is generated. Distances and counts follow. */
+export function setSectorScale(k: number) {
+  SCALE = k;
+  SECTOR = 14400 * k;
+  HALF = SECTOR / 2;
+  CELL = SECTOR / 12;
+  AREA = k * k;
+}
 /** Ridge chains on top of the scattered hills. */
 const RIDGES = 6;
 
@@ -268,7 +281,7 @@ function wander(rand: () => number, start: XZ, heading: number, step: number, tu
   const pts: XZ[] = [start];
   let [x, z] = start;
   let a = heading;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 200 * SCALE; i++) {
     a += (rand() - 0.5) * turn;
     x += Math.sin(a) * step;
     z -= Math.cos(a) * step;
@@ -280,13 +293,14 @@ function wander(rand: () => number, start: XZ, heading: number, step: number, tu
 
 export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): World {
   const rand = rng(seed);
-  const home: Base = { name: 'HOME BASE', x: -600, z: 4200, w: 260, l: 200, friendly: true, forward: false };
+  const k = SCALE;
+  const home: Base = { name: 'HOME BASE', x: -600 * k, z: 4200 * k, w: 260, l: 200, friendly: true, forward: false };
   // two forward bases nearer the front, west and east; their own random stream so the
   // rest of the map stays as it was
   const fr = rng(seed * 31 + 7);
   const forward: Base[] = [
-    { name: 'FORWARD BASE ALPHA', x: -3800 + (fr() - 0.5) * 1200, z: 600 + (fr() - 0.5) * 1200, w: 150, l: 120, friendly: true, forward: true },
-    { name: 'FORWARD BASE BRAVO', x: 2700 + (fr() - 0.5) * 1200, z: 1300 + (fr() - 0.5) * 1200, w: 150, l: 120, friendly: true, forward: true },
+    { name: 'FORWARD BASE ALPHA', x: (-3800 + (fr() - 0.5) * 1200) * k, z: (600 + (fr() - 0.5) * 1200) * k, w: 150, l: 120, friendly: true, forward: true },
+    { name: 'FORWARD BASE BRAVO', x: (2700 + (fr() - 0.5) * 1200) * k, z: (1300 + (fr() - 0.5) * 1200) * k, w: 150, l: 120, friendly: true, forward: true },
   ];
   const bases: Base[] = [home, ...forward];
 
@@ -314,7 +328,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   const hills: Hill[] = [];
   const grid = new Map<number, Hill[]>();
   let tries = 0;
-  while (hills.length < 75 && tries < 2000) {
+  while (hills.length < 75 * AREA && tries < 2000 * AREA) {
     tries++;
     const cx = (rand() - 0.5) * (SECTOR - 800);
     const cz = (rand() - 0.5) * (SECTOR - 800);
@@ -335,7 +349,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   const rr = rng(seed * 17 + 3);
   const clear = (x: number, z: number, reach: number) =>
     Math.hypot(x - home.x, z - home.z) > reach + 900 && forward.every((b) => Math.hypot(x - b.x, z - b.z) > reach + 500);
-  for (let chain = 0; chain < RIDGES; chain++) {
+  for (let chain = 0; chain < RIDGES * AREA; chain++) {
     let x = (rr() - 0.5) * (SECTOR - 2000);
     let z = (rr() - 0.5) * (SECTOR - 2000);
     let a = rr() * Math.PI * 2;
@@ -361,14 +375,22 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
 
   // Rivers: long meandering strips entering from the west or north.
   const rivers: Strip[] = [];
-  rivers.push(wander(rand, [-HALF - 500, -2000 + rand() * 3000], 90 * DEG, 220, 0.7, 18));
-  rivers.push(wander(rand, [-1500 + rand() * 4000, -HALF - 500], 170 * DEG, 220, 0.7, 14));
+  rivers.push(wander(rand, [-HALF - 500, (-2000 + rand() * 3000) * k], 90 * DEG, 220, 0.7, 18));
+  rivers.push(wander(rand, [(-1500 + rand() * 4000) * k, -HALF - 500], 170 * DEG, 220, 0.7, 14));
 
   // Roads: one from the base heading north, two crossing the sector.
   const roads: Strip[] = [];
   roads.push(wander(rand, [home.x + 140, home.z], 0, 500, 0.35, 8));
-  roads.push(wander(rand, [-HALF - 400, 2500 - rand() * 6000], 90 * DEG, 600, 0.3, 8));
-  roads.push(wander(rand, [HALF + 400, -3000 + rand() * 3000], 260 * DEG, 600, 0.3, 8));
+  roads.push(wander(rand, [-HALF - 400, (2500 - rand() * 6000) * k], 90 * DEG, 600, 0.3, 8));
+  roads.push(wander(rand, [HALF + 400, (-3000 + rand() * 3000) * k], 260 * DEG, 600, 0.3, 8));
+  // a bigger sector gets more of both, from their own stream so the first ones stay put
+  if (k > 1) {
+    const xr = rng(seed * 41 + 5);
+    rivers.push(wander(xr, [HALF + 500, (1000 + xr() * 4000) * k], 265 * DEG, 220, 0.7, 14));
+    roads.push(wander(xr, [(-2000 + xr() * 4000) * k, HALF + 400], 0, 600, 0.3, 8));
+    roads.push(wander(xr, [(1000 + xr() * 3000) * k, -HALF - 400], 185 * DEG, 600, 0.3, 8));
+    roads.push(wander(xr, [forward[0].x + 80, forward[0].z], 0, 500, 0.35, 8));
+  }
 
   // RUGGED: the same rivers, roads and bases, but mountain ranges on a height grid instead of
   // the pyramids. The hills are still generated above so the random stream, and with it the
@@ -407,7 +429,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   const relief = { heights, hills, grid } as World;
   // Fields (on RUGGED, only on open country)
   const fields: Field[] = [];
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 60 * AREA; i++) {
     const cx = (rand() - 0.5) * SECTOR;
     const cz = (rand() - 0.5) * SECTOR;
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
@@ -418,7 +440,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
 
   // Scattered farm buildings in small clusters, kept off the hills.
   const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, scenery: { tufts: [], parcels: [], rows: [] } };
-  for (let c = 0; c < 14; c++) {
+  for (let c = 0; c < 14 * AREA; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
     if (bases.some((b) => Math.hypot(cx - b.x, cz - b.z) < (b.forward ? 350 : 600))) continue;

@@ -106,12 +106,17 @@ function drawRuns(g: Gfx, v: MapView, runs: ReliefRun[], colour: (r: ReliefRun) 
   }
 }
 
-function drawRelief(g: Gfx, world: World, v: MapView) {
+function drawRelief(g: Gfx, world: World, v: MapView, quiet: boolean) {
+  // quiet: paler relief, so the symbols on top stand out
+  if (quiet) g.ctx.globalAlpha = 0.55;
   drawRuns(g, v, reliefRuns(world), (r) => RELIEF_COLS[r.band]);
+  if (quiet) g.ctx.globalAlpha = 0.7;
   drawRuns(g, v, forestRuns(world), () => FOREST_MAP);
+  g.ctx.globalAlpha = 1;
 }
 
-export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
+/** `quiet` tones the relief down and draws bases large and outlined, for the full map. */
+export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, quiet = false) {
   g.clip(v.x, v.y, v.w, v.h, () => {
     g.rect(v.x, v.y, v.w, v.h, bg);
     const fieldCol = [PAL.fieldA, PAL.fieldB, PAL.fieldC];
@@ -125,7 +130,7 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
     const lw = Math.max(0.6, Math.min(2, 30 / v.scale));
     for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.river, lw * 1.3);
     for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
-    if (world.heights) drawRelief(g, world, v);
+    if (world.heights) drawRelief(g, world, v, quiet);
     for (const hill of world.hills) {
       const pts = hill.verts.map(([x, z]) => toScreen(v, x, z));
       g.poly(pts, PAL.hill);
@@ -138,8 +143,14 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
       g.rect(bx - 0.75, by - 0.75, 1.5, 1.5, PAL.black);
     }
     for (const b of world.bases) {
-      const [x1, y1] = toScreen(v, b.x - b.w / 2, b.z - b.l / 2);
-      const [x2, y2] = toScreen(v, b.x + b.w / 2, b.z + b.l / 2);
+      let [x1, y1] = toScreen(v, b.x - b.w / 2, b.z - b.l / 2);
+      let [x2, y2] = toScreen(v, b.x + b.w / 2, b.z + b.l / 2);
+      if (quiet) {
+        const [cx, cy] = toScreen(v, b.x, b.z);
+        const hw = b.forward ? 3 : 4, hh = b.forward ? 2.5 : 3;
+        [x1, y1, x2, y2] = [cx - hw, cy - hh, cx + hw, cy + hh];
+        g.rect(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, PAL.black);
+      }
       g.rect(x1, y1, Math.max(2, x2 - x1), Math.max(2, y2 - y1), b.friendly ? PAL.white : PAL.red);
       g.rect(x2 - Math.max(1, (x2 - x1) / 3), y1, Math.max(1, (x2 - x1) / 3), Math.max(1, (y2 - y1) / 3), PAL.black);
     }
@@ -151,7 +162,9 @@ export function drawBaseLabels(g: Gfx, world: World, v: MapView) {
   for (const b of world.bases) {
     if (!b.forward) continue;
     const [x, y] = toScreen(v, b.x, b.z);
-    g.text(b.name.split(' ').pop() ?? '', Math.round(x), Math.round(y) + 4, PAL.white, 'small', 'center');
+    const name = b.name.split(' ').pop() ?? '';
+    g.rect(Math.round(x) - name.length * 2 - 1, Math.round(y) + 4, name.length * 4 + 2, 7, 'rgba(0,0,0,0.6)');
+    g.text(name, Math.round(x), Math.round(y) + 5, PAL.white, 'small', 'center');
   }
 }
 
@@ -254,7 +267,7 @@ export function drawTroopSymbol(g: Gfx, sym: TroopSymbol, x: number, y: number, 
  * Troop marks with a dark outline. Enemy marks glow gold, the glow slowly breathing with
  * `clock` (seconds).
  */
-export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0) {
+export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0, size = 1) {
   const ctx = g.ctx;
   // shadow blur is in device pixels, so scale it with the canvas
   const px = ctx.getTransform().a;
@@ -262,22 +275,31 @@ export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0) {
   g.clip(v.x, v.y, v.w, v.h, () => {
     for (const t of troops) {
       const [cx, cy] = toScreen(v, t.x, t.z);
-      const x0 = cx - ((t.symbols.length - 1) * 6) / 2;
+      const step = 6 * size;
+      const x0 = cx - ((t.symbols.length - 1) * step) / 2;
       t.symbols.forEach((sym, i) => {
-        const x = x0 + i * 6;
-        drawTroopSymbol(g, sym, x + 0.6, cy + 0.6, 'rgba(0,0,0,0.7)');
+        // drawn at the origin and scaled into place, so a bigger size thickens the strokes too
+        ctx.save();
+        ctx.translate(x0 + i * step, cy);
+        ctx.scale(size, size);
+        if (size > 1) {
+          // a dark outline all round on the big map
+          for (const [dx, dy] of [[-0.7, 0], [0.7, 0], [0, -0.7], [0, 0.7]]) drawTroopSymbol(g, sym, dx, dy, 'rgba(0,0,0,0.85)');
+        } else drawTroopSymbol(g, sym, 0.6, 0.6, 'rgba(0,0,0,0.7)');
         if (t.friendly) {
-          drawTroopSymbol(g, sym, x, cy, PAL.white);
+          drawTroopSymbol(g, sym, 0, 0, PAL.white);
+          ctx.restore();
           return;
         }
         ctx.save();
         ctx.shadowColor = `rgba(255, 196, 40, ${0.75 + 0.25 * pulse})`;
         ctx.shadowBlur = (2.5 + 2.5 * pulse) * px;
         // two passes build the halo up
-        drawTroopSymbol(g, sym, x, cy, TROOP_GOLD);
-        drawTroopSymbol(g, sym, x, cy, TROOP_GOLD);
+        drawTroopSymbol(g, sym, 0, 0, TROOP_GOLD);
+        drawTroopSymbol(g, sym, 0, 0, TROOP_GOLD);
         ctx.restore();
-        drawTroopSymbol(g, sym, x, cy, '#ffe48a');
+        drawTroopSymbol(g, sym, 0, 0, '#ffe48a');
+        ctx.restore();
       });
     }
   });

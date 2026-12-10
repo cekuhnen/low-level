@@ -1,7 +1,7 @@
 // Ground units: what they are, how tough they are, and where they stand in the sector.
 // Placement is seeded, so the same seed always gives the same targets.
 
-import { HALF, onLowland, terrainHeight, type World } from './terrain';
+import { HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
 
@@ -137,9 +137,13 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   let tries = 0;
   // RUGGED: air defence sets up where the roads run through valleys and passes
   const passes = world.heights ? valleyPoints(world) : [];
-  while (groups.length < THEMES.length && tries < 500) {
+  // a bigger sector gets the set of groups again for each doubling of its side
+  const want = THEMES.length * SCALE;
+  const k = SCALE;
+  const themeOf = (i: number) => THEMES[i % THEMES.length];
+  while (groups.length < want && tries < 500 * k * k) {
     tries++;
-    const guard = passes.length > 0 && (THEMES[groups.length].label === 'AIR DEFENSE' || THEMES[groups.length].label === 'BUNKERS') && tries < 300;
+    const guard = passes.length > 0 && (themeOf(groups.length).label === 'AIR DEFENSE' || themeOf(groups.length).label === 'BUNKERS') && tries < 300 * k * k;
     let x: number, z: number;
     if (guard) {
       // beside the road, not on it
@@ -152,12 +156,12 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     }
     const d = Math.hypot(x - home.x, z - home.z);
     // first groups closer to home so there is something to find quickly
-    const maxD = groups.length < 2 && !guard ? 5000 : 9000;
-    if (d < 2500 || d > maxD) continue;
+    const maxD = groups.length < 2 && !guard ? 5000 * k : 9000 * k;
+    if (d < 2500 * k || d > maxD) continue;
     if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) continue;
     if (!flat(world, x, z, guard ? 80 : 160)) continue;
-    if (groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500)) continue;
-    const theme = THEMES[groups.length];
+    if (groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k)) continue;
+    const theme = themeOf(groups.length);
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
     const facing = rand() * Math.PI * 2;
@@ -173,9 +177,10 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   // Hinds wait in the open some way off two of the far groups; if a group is too near our
   // bases for that, the next one takes its Hind
   let hinds = 0;
-  for (const gi of [2, 4, 5, 3, 1, 0]) {
+  const order = [2, 4, 5, 3, 1, 0].flatMap((i) => Array.from({ length: k }, (_, n) => i + n * THEMES.length));
+  for (const gi of order) {
     const g = groups[gi];
-    if (!g || hinds >= 2) continue;
+    if (!g || hinds >= 2 * k) continue;
     for (let k = 0; k < 20; k++) {
       const a = rand() * Math.PI * 2;
       const x = g.x + Math.sin(a) * 700, z = g.z - Math.cos(a) * 700;

@@ -12,7 +12,7 @@ import { loadRoster, saveRoster, type Roster } from '../save/roster';
 import { DEFAULT_LOADOUT, type Loadout } from '../sim/loadout';
 import type { Mission } from '../sim/mission';
 import { riskFactor } from '../sim/scoring';
-import { generateWorld, type World } from '../sim/terrain';
+import { generateWorld, setSectorScale, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
@@ -54,6 +54,9 @@ export class App {
     const input = new Input(window, display.overlay, (x, y) => display.toLogical(x, y));
     const sound = new Sound();
     sound.setEnabled(settings.sound);
+    // test flag for the bigger sector: ?sector=2 builds a 28.8 km map
+    const k = Number(new URLSearchParams(location.search).get('sector'));
+    if (k === 2) setSectorScale(2);
     const world = generateWorld(WORLD_SEED, settings.terrain);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.roster = loadRoster(localStorage);

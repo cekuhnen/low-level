@@ -4,7 +4,7 @@
 import { FULL_SCREEN } from './display';
 import type { AppContext } from './app';
 import { WorldView } from '../render/world';
-import { baseAt, terrainHeight, type World } from '../sim/terrain';
+import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
 import {
   createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
@@ -30,7 +30,8 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawLanded, drawPause, drawResult, drawSectorMap, SECTOR_VIEW } from '../ui/screens';
+import { drawChallenge, drawLanded, drawPause, drawResult, drawSectorMap } from '../ui/screens';
+import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
 
@@ -295,7 +296,7 @@ export class Game {
         continue;
       }
       if (this.mode !== 'map') continue;
-      const v = SECTOR_VIEW;
+      const v = sectorView();
       if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
       [this.insX, this.insZ] = toWorld(v, x, y);
     }
@@ -377,8 +378,8 @@ export class Game {
       if (i.held('ArrowRight')) this.insX += sp;
       if (i.held('ArrowUp')) this.insZ -= sp;
       if (i.held('ArrowDown')) this.insZ += sp;
-      this.insX = clamp(this.insX, -7200, 7200);
-      this.insZ = clamp(this.insZ, -7200, 7200);
+      this.insX = clamp(this.insX, -HALF, HALF);
+      this.insZ = clamp(this.insZ, -HALF, HALF);
     }
     const speed = this.mode === 'map' && this.accelerated ? 2 : 1;
     this.acc += dt * speed;

@@ -17,8 +17,8 @@ import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
 import { textWidth } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
-import { drawBaseLabels, drawCross, drawTerrainMap, drawTroops, toScreen, troopsFrom, type MapTroop, type MapView } from '../ui/mapdraw';
-import { drawObjectives, SECTOR_VIEW } from '../ui/screens';
+import { drawTerrainMap, troopsFrom, type MapTroop, type MapView } from '../ui/mapdraw';
+import { drawSectorPage, objectiveLines } from '../ui/sectormap';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
 import { area, button } from '../ui/widgets';
 import type { App } from './app';
@@ -284,34 +284,22 @@ export class BriefingScreen extends Menu {
   private drawMap(g: Gfx) {
     const m = this.app.mission!;
     const world = this.app.ctx.world;
-    const v = SECTOR_VIEW;
-    g.rect(0, 0, W, H, PAL.blue);
-    drawTerrainMap(g, world, v, PAL.grass);
-    g.frame(v.x - 1, v.y - 1, v.w + 2, v.h + 2, PAL.white);
-    drawBaseLabels(g, world, v);
     // intelligence knows where the enemy is at the start
     this.troops ??= troopsFrom(createCombat(world, m.seed).units);
-    drawTroops(g, v, this.troops, this.clock);
-    drawObjectives(g, v, [
-      { ...m.primary, name: 'PRI', done: false },
-      { ...m.secondary, name: 'SEC', done: false },
-    ], this.clock);
-    const [hx, hy] = toScreen(v, world.home.x, world.home.z);
-    if (this.blink) drawCross(g, hx, hy, 5, PAL.yellow);
-    g.text('SECTOR', 302, 8, PAL.white, 'small', 'center');
-    g.text('MAP', 302, 15, PAL.white, 'small', 'center');
-    g.text('PRI', 302, 34, PAL.violet, 'small', 'center');
-    g.text(m.primary.grid, 302, 41, PAL.violet, 'small', 'center');
-    g.text('SEC', 302, 54, PAL.violet, 'small', 'center');
-    g.text(m.secondary.grid, 302, 61, PAL.violet, 'small', 'center');
-    g.text('HOME', 302, 76, PAL.yellow, 'small', 'center');
-    g.text(gridRef(world.home.x, world.home.z), 302, 83, PAL.yellow, 'small', 'center');
-    g.text('FORWARD', 302, 100, PAL.white, 'small', 'center');
-    g.text('BASES', 302, 107, PAL.white, 'small', 'center');
-    g.text('REARM', 302, 114, PAL.white, 'small', 'center');
-    button(g, this.hits, { x: 288, y: 146, w: 28, h: 12 }, 'M', () => (this.page = 'orders'), { style: 'grey', sub: undefined });
-    g.text('BACK', 302, 161, PAL.white, 'small', 'center');
-    g.text('ORDERS', 18, 8, PAL.amber, 'small', 'center');
+    drawSectorPage(g, {
+      world, clock: this.clock, troops: this.troops, markHome: true,
+      objectives: [
+        { ...m.primary, name: 'PRI', done: false },
+        { ...m.secondary, name: 'SEC', done: false },
+      ],
+      note: 'BRIEFING',
+      lines: [
+        ...objectiveLines(m.primary, m.secondary),
+        { label: 'HOME', value: gridRef(world.home.x, world.home.z), color: PAL.yellow },
+      ],
+      keys: [['M', 'ORDERS']],
+    });
+    button(g, this.hits, { x: 238, y: 182, w: 78, h: 13 }, 'BACK TO ORDERS', () => (this.page = 'orders'), { style: 'grey', font: 'small' });
   }
 }
 

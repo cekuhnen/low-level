@@ -3,79 +3,32 @@
 
 import { PAL } from '../render/palette';
 import type { Heli } from '../sim/flight';
-import { CELL, HALF, gridRef, type World } from '../sim/terrain';
+import { gridRef, type World } from '../sim/terrain';
 import { SYSTEMS } from '../sim/damage';
 import { Gfx, W, H } from './gfx';
 import { drawAirframeTop } from './art/apache';
 import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
-import { drawBaseLabels, drawCross, drawHeliMarker, drawTerrainMap, drawTroops, toScreen, type MapTroop, type MapView } from './mapdraw';
+import type { MapTroop } from './mapdraw';
+import { drawSectorPage, type MapObjective } from './sectormap';
 
-export const SECTOR_VIEW: MapView = { x: 44, y: 4, w: 240, h: 180, cx: 0, cz: 0, scale: (2 * HALF) / 240 };
+export { drawObjectives, type MapObjective } from './sectormap';
 
-export interface MapObjective {
-  x: number;
-  z: number;
-  name: string;
-  done: boolean;
-}
-
-/** Objective markers: a flashing box, green once achieved. */
-export function drawObjectives(g: Gfx, v: MapView, objectives: MapObjective[], clock: number) {
-  const blink = Math.floor(clock * 2) % 2 === 0;
-  for (const o of objectives) {
-    const [x, y] = toScreen(v, o.x, o.z);
-    const c = o.done ? PAL.white : PAL.violet;
-    if (o.done || blink) g.frame(Math.round(x) - 4, Math.round(y) - 3, 9, 7, c);
-    g.text(o.name, Math.round(x), Math.round(y) + 5, c, 'small', 'center');
-  }
-}
-
+/** The sector map in flight: you, the INS cross, the objectives and what intelligence knows. */
 export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = []) {
-  g.rect(0, 0, W, H, PAL.blue);
-  const v = SECTOR_VIEW;
-  drawTerrainMap(g, world, v, PAL.grass);
-  // grid
-  for (let i = 0; i <= 12; i++) {
-    const [gx] = toScreen(v, -HALF + i * CELL, 0);
-    const [, gy] = toScreen(v, 0, -HALF + i * CELL);
-    g.rect(Math.round(gx), v.y, 1, v.h, 'rgba(0,0,0,0.35)');
-    g.rect(v.x, Math.round(gy), v.w, 1, 'rgba(0,0,0,0.35)');
-  }
-  for (let i = 0; i < 12; i++) {
-    const label = String(i + 1).padStart(2, '0');
-    const [cx] = toScreen(v, -HALF + (i + 0.5) * CELL, 0);
-    g.text(label, cx, v.y + v.h + 3, PAL.white, 'small', 'center');
-    const [, cy] = toScreen(v, 0, HALF - (i + 0.5) * CELL);
-    g.text(label, v.x - 4, cy - 2, PAL.white, 'small', 'right');
-  }
-  g.frame(v.x - 1, v.y - 1, v.w + 2, v.h + 2, PAL.white);
-  drawBaseLabels(g, world, v);
-  drawTroops(g, v, troops, clock);
-  drawObjectives(g, v, objectives, clock);
-  const blink = Math.floor(clock * 3) % 2 === 0;
-  const [hx, hy] = toScreen(v, h.x, h.z);
-  if (blink) drawHeliMarker(g, hx, hy, h.heading, PAL.yellow, 3);
-  const [ix, iy] = toScreen(v, insX, insZ);
-  drawCross(g, ix, iy, 5, PAL.red);
-
-  // side panel
-  g.text('SECTOR', 302, 8, PAL.white, 'small', 'center');
-  g.text('MAP', 302, 15, PAL.white, 'small', 'center');
-  g.text('YOU', 302, 32, PAL.yellow, 'small', 'center');
-  g.text(gridRef(h.x, h.z), 302, 39, PAL.yellow, 'small', 'center');
-  g.text('INS', 302, 54, PAL.red, 'small', 'center');
-  g.text(gridRef(insX, insZ), 302, 61, PAL.red, 'small', 'center');
-  g.text('ARROWS', 302, 80, PAL.white, 'small', 'center');
-  g.text('OR CLICK', 302, 87, PAL.white, 'small', 'center');
-  g.text('MOVE INS', 302, 94, PAL.white, 'small', 'center');
-  g.text('= FAST', 302, 110, accelerated ? PAL.yellow : PAL.white, 'small', 'center');
-  g.text('TIME', 302, 117, accelerated ? PAL.yellow : PAL.white, 'small', 'center');
-  if (accelerated) g.text('X2', 302, 126, PAL.yellow, 'big', 'center');
-  g.text('M BACK', 302, 150, PAL.white, 'small', 'center');
-  g.text('STILL', 16, 8, PAL.amber, 'small', 'center');
-  g.text('FLYING', 16, 15, PAL.amber, 'small', 'center');
+  drawSectorPage(g, {
+    world, clock, objectives, troops,
+    heli: { x: h.x, z: h.z, heading: h.heading },
+    ins: { x: insX, z: insZ },
+    note: accelerated ? 'TIME X2' : 'STILL FLYING',
+    lines: [
+      { label: 'YOU', value: gridRef(h.x, h.z), color: PAL.yellow },
+      { label: 'INS', value: gridRef(insX, insZ), color: '#ff6060' },
+      ...objectives.map((o) => ({ label: o.name, value: gridRef(o.x, o.z), color: o.done ? PAL.white : PAL.violet })),
+    ],
+    keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
+  });
 }
 
 function cardBox(g: Gfx, x: number, y: number, w: number, h: number) {
