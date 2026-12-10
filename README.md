@@ -38,6 +38,7 @@ Press **P** in flight to pause and see the controls.
 | 9 | Centre screen: swap between target camera and map |
 | = / - | Zoom the centre-screen map in / out |
 | M | Sector map |
+| I | Damage report (pauses) |
 | H / U | Full HUD view / window HUD |
 | V / O | Sound / retro pixel look |
 | P or Esc | Pause |

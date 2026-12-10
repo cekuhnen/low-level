@@ -30,7 +30,7 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawLanded, drawPause, drawResult, drawSectorMap } from '../ui/screens';
+import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
@@ -66,7 +66,7 @@ export interface FlightReport {
   night: boolean;
 }
 
-type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed';
+type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
 
 export class Game {
   private world: World;
@@ -276,6 +276,10 @@ export class Game {
           }
           this.save();
           break;
+        case 'damage':
+          if (code === 'KeyI' || code === 'Escape' || code === 'Enter' || code === 'Space') this.mode = this.pausedFrom;
+          else if (code === 'KeyP') this.mode = 'paused';
+          break;
         case 'landed':
           if (this.landedKey(code)) return;
           break;
@@ -290,11 +294,13 @@ export class Game {
             this.mode = 'flying';
             this.accelerated = false;
           } else if (code === 'KeyP') this.pause();
+          else if (code === 'KeyI') this.damageReport();
           else if (code === 'Equal') this.accelerated = !this.accelerated;
           break;
         case 'flying':
           if (code === 'KeyP' || code === 'Escape') this.pause();
           else if (code === 'KeyM') this.mode = 'map';
+          else if (code === 'KeyI') this.damageReport();
           else if (code === 'KeyQ') this.look = -1;
           else if (code === 'KeyE') this.look = 1;
           else if (code === 'KeyR') this.look = 0;
@@ -309,7 +315,7 @@ export class Game {
     }
     this.hits.mouse = this.input.mouse;
     for (const [x, y] of this.input.takeClicks()) {
-      if (this.mode === 'landed' || this.mode === 'ended') {
+      if (this.mode === 'landed' || this.mode === 'ended' || this.mode === 'damage') {
         this.hits.click(x, y);
         if (this.done) return;
         continue;
@@ -382,6 +388,30 @@ export class Game {
     this.mode = 'paused';
   }
 
+  /** The systems damage page in flight, with the sim held still until it is closed. */
+  private damageReport() {
+    this.pausedFrom = this.mode;
+    this.mode = 'damage';
+  }
+
+  /** What the damage page shows, in flight or on the ground. */
+  private damageInfo(inspect: boolean) {
+    const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : null;
+    const c = this.combat;
+    return {
+      place: base ? base.name : 'IN THE FIELD',
+      serviceable: this.serviceable,
+      refused: base !== null && !this.serviceable,
+      damaged: c.damage.systems.some((s) => s > 0),
+      inspect,
+      systems: c.damage.systems,
+      note: this.serviceNote,
+      fuel: Math.round(this.heli.fuel[0] + this.heli.fuel[1]),
+      stores: c.stores,
+      elapsed: this.heli.time,
+    };
+  }
+
   // ---------------------------------------------------------------- update
 
   update(dt: number) {
@@ -389,7 +419,7 @@ export class Game {
     this.flash = Math.max(0, this.flash - dt * 1.5);
     this.clock += dt;
     if (this.mode === 'ended') this.endTimer += dt;
-    if (this.mode === 'paused' || this.mode === 'challenge' || this.mode === 'landed') {
+    if (this.mode === 'paused' || this.mode === 'challenge' || this.mode === 'landed' || this.mode === 'damage') {
       this.sound.update(null);
       this.sound.warning(false);
       return;
@@ -712,6 +742,13 @@ export class Game {
     const d = this.display;
     const h = this.heli;
     this.hits.begin();
+    if (this.mode === 'damage') {
+      d.clear3D();
+      drawDamage(d.begin2D(), this.damageInfo(true), this.hits, () => (this.mode = this.pausedFrom));
+      this.hits.end();
+      d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
+      return;
+    }
     if (this.mode === 'map') {
       d.clear3D();
       drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
@@ -784,22 +821,7 @@ export class Game {
     if (this.mode === 'challenge') {
       drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
     }
-    if (this.mode === 'landed') {
-      const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : null;
-      const c = this.combat;
-      drawLanded(g, {
-        place: base ? base.name : 'IN THE FIELD',
-        serviceable: this.serviceable,
-        refused: base !== null && !this.serviceable,
-        damaged: c.damage.systems.some((s) => s > 0),
-        inspect: this.inspect,
-        systems: c.damage.systems,
-        note: this.serviceNote,
-        fuel: Math.round(h.fuel[0] + h.fuel[1]),
-        stores: c.stores,
-        elapsed: h.time,
-      }, this.hits, (code) => this.landedKey(code));
-    }
+    if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
     if (this.mode === 'paused') drawPause(g, { ...this.settings });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();

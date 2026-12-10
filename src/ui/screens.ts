@@ -54,7 +54,7 @@ const KEYS: [string, string][] = [
   ['N  9  M', 'SCREEN PAGE / CAM-MAP / SECTOR MAP'],
   ['H   U', 'FULL HUD VIEW / WINDOW HUD'],
   ['V   O', 'SOUND / RETRO PIXELS'],
-  ['P  ESC', 'PAUSE'],
+  ['P ESC  I', 'PAUSE / DAMAGE REPORT'],
 ];
 
 export interface PauseInfo {
