@@ -9,8 +9,11 @@
 // - Wind: rushing air growing with airspeed.
 //
 // - Weapons: cannon and machine gun bursts, rocket and missile launches, impacts and explosions, each a short
-//   buffer rendered once. Distant bangs arrive late (sound travels 340 m/s) and quieter; the
-//   bunker's machine gun is only quieter, so you hear it as its tracers leave.
+//   buffer rendered once. Distant guns and bangs arrive late (sound travels 340 m/s), quieter
+//   and duller (the air soaks up the highs), so a far gun is a dull thud after its rounds
+//   have already arrived, and a near one a sharp report.
+// - Fly-by: enemy rounds are faster than sound, so a near miss cracks past before the gun's
+//   report reaches you.
 //
 // Browsers block audio until the user interacts, so this starts on the first key press.
 
@@ -118,6 +121,12 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
   // a hit on our own airframe: a hard metallic crack
   const hitLp = onePole(sr);
   const hit = render(ctx, 0.35, 26, (t, n) => (hitLp(n, 5000) * 3 + Math.sin(2 * Math.PI * 180 * t) * 0.8) * Math.exp(-t / 0.06));
+  // a round cracking past: the sharp N-wave of a supersonic bullet, then a short hiss
+  const flyLp = onePole(sr);
+  const flyby = render(ctx, 0.12, 31, (t, n) => {
+    const wave = t < 0.0024 ? 1 - (2 * t) / 0.0024 : 0;
+    return wave * 1.6 + flyLp(n, 6000) * 1.4 * Math.min(1, t / 0.001) * Math.exp(-t / 0.018);
+  });
   const decoyLp = onePole(sr);
   const decoy = render(ctx, 0.25, 27, (t, n) => decoyLp(n, 4000) * 2 * Math.exp(-t / 0.05));
   return {
@@ -131,6 +140,7 @@ function weaponBuffers(ctx: BaseAudioContext): Record<CombatSound, AudioBuffer> 
     launch: launch(1.2, 28),
     hit,
     decoy,
+    flyby,
   };
 }
 
@@ -298,12 +308,29 @@ export class Sound {
     const src = ctx.createBufferSource();
     src.buffer = this.sfxBuffers[kind];
     const g = ctx.createGain();
+    if (kind === 'flyby') {
+      // distance is the miss distance: a round a few metres off is loud
+      g.gain.value = Math.min(0.7, 0.7 / (1 + distance / 6));
+      src.playbackRate.value = 0.85 + Math.random() * 0.3;
+      src.connect(g);
+      g.connect(this.master);
+      src.start();
+      return;
+    }
     const near = kind === 'cannon' || kind === 'rocket' || kind === 'hellfire' || kind === 'hit' || kind === 'decoy';
     g.gain.value = near ? 0.55 : Math.min(0.9, 0.9 / (1 + distance / 300));
     src.playbackRate.value = near ? 1 : 0.9 + Math.random() * 0.2;
-    src.connect(g);
+    if (near) src.connect(g);
+    else {
+      // the air takes the highs out of a distant report
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = clamp(20000 / (1 + distance / 250), 500, 20000);
+      src.connect(lp);
+      lp.connect(g);
+    }
     g.connect(this.master);
-    src.start(ctx.currentTime + (near || kind === 'mg' ? 0 : distance / 340));
+    src.start(ctx.currentTime + (near ? 0 : distance / 340));
   }
 
   setEnabled(on: boolean) {

@@ -44,17 +44,18 @@ export function sysState(d: Damage, i: number): SystemState {
 
 /**
  * Apply one hit. Returns the systems that got worse (empty when absorbed).
- * `kind` gun = a burst connecting, missile = a warhead going off close by.
+ * `kind` gun = a cannon round or splinter connecting, missile = a warhead going off close by,
+ * mg = a rifle-calibre machine gun round: it can put a system out of action but never wreck one.
  */
-export function hitHeli(d: Damage, kind: 'gun' | 'missile', rand: () => number): number[] {
-  if (kind === 'gun' && rand() < ABSORB) return [];
-  const n = kind === 'gun' ? 1 : 2 + (rand() < 0.4 ? 1 : 0);
+export function hitHeli(d: Damage, kind: 'gun' | 'mg' | 'missile', rand: () => number): number[] {
+  if (kind !== 'missile' && rand() < ABSORB) return [];
+  const n = kind === 'missile' ? 2 + (rand() < 0.4 ? 1 : 0) : 1;
   const hurt: number[] = [];
   for (let k = 0; k < n; k++) {
     const i = Math.floor(rand() * SYSTEMS.length);
     const step = kind === 'missile' && rand() < 0.35 ? 2 : 1;
     const before = d.systems[i];
-    d.systems[i] = Math.min(2, before + step) as SystemState;
+    d.systems[i] = Math.min(kind === 'mg' ? 1 : 2, before + step) as SystemState;
     if (d.systems[i] !== before && !hurt.includes(i)) hurt.push(i);
   }
   if (hurt.length) {
@@ -81,7 +82,7 @@ export function applyDamage(d: Damage, h: Heli, time: number, dt: number): strin
     else if (d.systems[sys] === 2) h.fuel[tank] = 0;
   }
   const tail = d.systems[SYS.tailRotor];
-  if (tail === 1 && !h.onGround) h.heading += Math.sin(time * 1.7) * 0.25 * dt;
+  if (tail === 1 && !h.onGround) h.heading += Math.sin(time * 1.7) * 0.12 * dt;
   else if (tail === 2 && h.rotor > 0.3) h.heading += 1.4 * h.rotor * dt;
   if (d.systems[SYS.mainRotor] === 2 && !h.onGround) return 'THE MAIN ROTOR WAS SHOT AWAY';
   return null;

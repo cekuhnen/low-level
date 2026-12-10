@@ -9,7 +9,7 @@ import {
   createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
 import { THREATS, UNIT_TYPES } from '../sim/units';
-import { MFD_SCREEN } from '../ui/cockpitLayout';
+import { MFD_SCREEN, MFD_TITLE } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -48,6 +48,8 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+type CrtMode = 'tads' | 'map' | 'down' | 'msg';
+const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
 /** How a flight ended, for the debrief. */
 export interface FlightReport {
@@ -77,7 +79,11 @@ export class Game {
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
   private look: -1 | 0 | 1 = 0;
-  private crtMode: 'tads' | 'map' | 'down' | 'msg' = 'msg';
+  private crtMode: CrtMode = 'msg';
+  /** The page the target camera took over from, to go back to once there is no target. */
+  private crtBeforeTads: CrtMode | null = null;
+  /** Seconds with neither a lock nor a TARGET prompt. */
+  private noTargetFor = 0;
   /** Zoom step of the small map: metres per pixel is MAP_SCALES[mapZoom]. */
   private mapZoom = 3;
   private message = '';
@@ -176,6 +182,7 @@ export class Game {
     this.mode = 'flying';
     this.look = 0;
     this.crtMode = 'msg';
+    this.crtBeforeTads = null;
     this.tutorial = 0;
     this.flash = 0;
     this.accelerated = false;
@@ -198,8 +205,22 @@ export class Game {
   private radio(msg: string) {
     this.message = msg;
     this.messageAt = this.heli.time;
-    this.unread = this.crtMode !== 'msg' && !this.settings.hud;
+    // the message runs along the foot of the window, so it is only missed when looking out the side
+    this.unread = this.crtMode !== 'msg' && !this.settings.hud && this.look !== 0;
     this.sound.chirp();
+  }
+
+  /** Step the centre screen through its pages: forward with N or a click on it, back with Shift+N. */
+  private cycleCrt(step: 1 | -1) {
+    const i = CRT_PAGES.indexOf(this.crtMode);
+    this.setCrt(CRT_PAGES[(i + step + CRT_PAGES.length) % CRT_PAGES.length]);
+  }
+
+  /** A page picked by hand: no automatic return from the target camera after this. */
+  private setCrt(m: CrtMode) {
+    this.crtMode = m;
+    this.crtBeforeTads = null;
+    if (m === 'msg') this.unread = false;
   }
 
   // ---------------------------------------------------------------- input
@@ -281,10 +302,8 @@ export class Game {
           else if (code === 'KeyL') this.toggleHeightHold();
           else if (code === 'Equal') this.mapZoom = Math.max(0, this.mapZoom - 1);
           else if (code === 'Minus') this.mapZoom = Math.min(MAP_SCALES.length - 1, this.mapZoom + 1);
-          else if (code === 'KeyN') {
-            this.crtMode = ({ tads: 'map', map: 'down', down: 'msg', msg: 'tads' } as const)[this.crtMode];
-            if (this.crtMode === 'msg') this.unread = false;
-          }
+          else if (code === 'KeyN') this.cycleCrt(shift ? -1 : 1);
+          else if (code === 'Digit9') this.setCrt(this.crtMode === 'tads' ? 'map' : 'tads');
           break;
       }
     }
@@ -293,6 +312,11 @@ export class Game {
       if (this.mode === 'landed' || this.mode === 'ended') {
         this.hits.click(x, y);
         if (this.done) return;
+        continue;
+      }
+      if (this.mode === 'flying' && this.look === 0 && !this.settings.hud) {
+        // a click on the centre screen or its title line turns the page
+        if (x >= MFD_TITLE.x && x <= MFD_TITLE.x + MFD_TITLE.w && y >= MFD_TITLE.y && y <= MFD_SCREEN.y + MFD_SCREEN.h) this.cycleCrt(1);
         continue;
       }
       if (this.mode !== 'map') continue;
@@ -642,7 +666,14 @@ export class Game {
     // a new lock, or a new TARGET prompt, brings up the target camera
     const c = this.combat;
     if ((c.lock !== null && c.lock !== before) || (c.lock === null && c.candidate !== null && promptBefore === null)) {
+      if (this.crtMode !== 'tads') this.crtBeforeTads = this.crtMode;
       this.crtMode = 'tads';
+    }
+    // and once there has been nothing to aim at for a few seconds, the page you had comes back
+    this.noTargetFor = c.lock === null && c.candidate === null ? this.noTargetFor + STEP : 0;
+    if (this.noTargetFor > 3 && this.crtMode === 'tads' && this.crtBeforeTads) {
+      this.crtMode = this.crtBeforeTads;
+      this.crtBeforeTads = null;
     }
     const h = this.heli;
     for (const e of this.combat.events) this.sound.sfx(e.sound, Math.hypot(e.p[0] - h.x, e.p[1] - h.y, e.p[2] - h.z));

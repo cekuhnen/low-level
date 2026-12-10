@@ -34,7 +34,8 @@ Press **P** in flight to pause and see the controls.
 | 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun |
 | F / C | Flare / chaff (with Shift: jammer) |
 | Q / R / E | Look left / ahead / right |
-| N | Centre screen: comms, target camera, map, camera below |
+| N / Shift + N | Centre screen page forward / back: target camera, map, camera below, messages (or click the screen) |
+| 9 | Centre screen: swap between target camera and map |
 | = / - | Zoom the centre-screen map in / out |
 | M | Sector map |
 | H / U | Full HUD view / window HUD |

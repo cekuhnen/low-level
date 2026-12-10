@@ -111,6 +111,8 @@ export const PEDAL_BUILD = 4;
 export const PEDAL_DECAY = 8;
 /** Realistic mode: thrust lost per m/s of climb (gained per m/s of sink). Sets how fast the climb rate settles. */
 export const HEAVE_DAMPING = 0.035;
+/** Realistic mode: how fast the fin swings the nose into the airflow at speed, per second per radian of sideslip. */
+export const WEATHERVANE = 2.5;
 /** Easy mode climb-rate command: climb at full lever, fastest sink, response time. A 0.008 tap is about 100 fpm. */
 export const EASY_MAX_CLIMB = 2500 * FPM;
 export const EASY_MAX_SINK = 2000 * FPM;
@@ -379,27 +381,38 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   // so turning is done by banking. Easy: A and D turn the nose at any speed.
   const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, kt) : 1;
   if (s.realisticFlight && kt > 40) h.pedal = 0;
-  const bank = smoothstep(20, 45, kt);
-  // coordinated turn: g*tan(bank)/V up to 60 degrees, fading to nothing when inverted or vertical
-  const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
-  const turnRate = (bank * G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, 10);
   const canYaw = !h.onGround || h.thrustRatio > 0.9;
   const pedalTarget = canYaw ? h.pedal * PEDAL_STEP * pedalFade * stall : 0;
   h.yawRate = lag(h.yawRate, pedalTarget, 0.35, dt);
-  if (canYaw) h.heading += turnRate * dt;
   h.heading += h.yawRate * dt;
 
-  // In a banked turn the flight path comes round with the nose, so the craft does not end up
-  // sideways, lose its airspeed and stop turning while still banked. The turn then stands in for
-  // the sideways pull of the tilted rotor, which is taken out so it is not counted twice.
-  if (!h.onGround) {
-    const side = bank * Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
-    fx -= side * rhx;
-    fz -= side * rhz;
-    const c1 = Math.cos(turnRate * dt), s1 = Math.sin(turnRate * dt);
-    const tx = h.vx - env.windX, tz = h.vz - env.windZ;
-    h.vx = env.windX + tx * c1 - tz * s1;
-    h.vz = env.windZ + tx * s1 + tz * c1;
+  if (s.realisticFlight) {
+    // Realistic: the tilted rotor's sideways pull curves the flight path, and the fin swings the
+    // nose round to follow the airflow (weathervaning). A banked turn comes out of that by itself,
+    // as tight as the rotor is pulling, at any speed: there is no speed band where the craft
+    // hangs banked without turning. Slow, the fin has no grip and a bank just slides you sideways.
+    if (!h.onGround && vh > 0.5) {
+      const slip = Math.atan2(ur, uf);
+      h.heading += WEATHERVANE * smoothstep(18, 40, kt) * Math.sin(slip) * Math.max(0, Math.cos(h.pitch)) * dt;
+    }
+  } else {
+    // Easy: coordinated turn, g*tan(bank)/V up to 60 degrees, fading to nothing when inverted
+    // or vertical. The flight path comes round with the nose, so the craft does not end up
+    // sideways; the turn stands in for the sideways pull of the tilted rotor, which is taken out
+    // so it is not counted twice.
+    const bank = smoothstep(20, 45, kt);
+    const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
+    const turnRate = (bank * G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, 10);
+    if (canYaw) h.heading += turnRate * dt;
+    if (!h.onGround) {
+      const side = bank * Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
+      fx -= side * rhx;
+      fz -= side * rhz;
+      const c1 = Math.cos(turnRate * dt), s1 = Math.sin(turnRate * dt);
+      const tx = h.vx - env.windX, tz = h.vz - env.windZ;
+      h.vx = env.windX + tx * c1 - tz * s1;
+      h.vz = env.windZ + tx * s1 + tz * c1;
+    }
   }
 
   // --- integrate --------------------------------------------------------------

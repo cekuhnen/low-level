@@ -435,3 +435,31 @@ describe('banked turn', () => {
     });
   }
 });
+
+describe('slow banked turn (realistic)', () => {
+  it('a 25 degree bank at 25 knots after a pedal kick keeps turning instead of hanging banked and sliding off', () => {
+    const h = createFlyingHeli(0, 0, 0, 2000, 25);
+    h.lever = h.coll = 0.82;
+    let t = 0;
+    for (let second = 0; second < 18; second++) {
+      const before = h.heading;
+      run(h, 1, (x) => ({ ...hold(-3, 25, 0.82)(x), pedalHold: (t += DT) < 2 ? 1 : 0 }), env(), { ...REAL, pedalMode: 'hold' });
+      if (second >= 5) {
+        expect(Math.atan2(Math.sin(h.heading - before), Math.cos(h.heading - before))).toBeGreaterThan(5 * DEG);
+        // the nose stays with the flight path: no big sideways slide
+        const ur = h.vx * Math.cos(h.heading) + h.vz * Math.sin(h.heading);
+        const uf = h.vx * Math.sin(h.heading) - h.vz * Math.cos(h.heading);
+        expect(Math.abs(Math.atan2(ur, uf))).toBeLessThan(20 * DEG);
+      }
+    }
+  });
+
+  it('a banked dive with the lever down turns gently, not on rails', () => {
+    const h = createFlyingHeli(0, 0, 0, 2000, 100);
+    h.lever = h.coll = 0.3;
+    run(h, 4, hold(-20, 30));
+    const ur = h.vx * Math.cos(h.heading) + h.vz * Math.sin(h.heading);
+    const uf = h.vx * Math.sin(h.heading) - h.vz * Math.cos(h.heading);
+    expect(Math.abs(Math.atan2(ur, uf))).toBeLessThan(15 * DEG);
+  });
+});

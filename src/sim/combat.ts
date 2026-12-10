@@ -57,6 +57,10 @@ export interface Round {
   harm?: number;
   /** An enemy round without a tracer: it flies and hits, but is not seen. */
   dark?: boolean;
+  /** A bunker's rifle-calibre machine gun round. */
+  mg?: boolean;
+  /** Already cracked past the helicopter (fly-by sound played). */
+  passed?: boolean;
 }
 
 /** A heavy anti-aircraft shell on its way: it bursts where and when its fuze was set. */
@@ -89,7 +93,7 @@ export interface Blast {
   life: number;
 }
 
-export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy';
+export type CombatSound = 'cannon' | 'rocket' | 'hellfire' | 'explosion' | 'impact' | 'enemyGun' | 'mg' | 'launch' | 'hit' | 'decoy' | 'flyby';
 
 export interface CombatEvent {
   sound: CombatSound;
@@ -167,6 +171,10 @@ export interface Combat {
   firedAt: number;
   /** Last hit taken, and the latest alert for the radio ("HIT! PORT ENGINE DAMAGED"). */
   hitAt: number;
+  /** Last time a machine gun round did harm: one burst does harm once at most. */
+  mgHitAt: number;
+  /** Last near-miss crack. */
+  flybyAt: number;
   alert: string;
   alertAt: number;
   /** Last "TRIPLE A" call. */
@@ -366,6 +374,8 @@ export function createCombat(world: World, seed: number): Combat {
     chaffUntil: -99,
     firedAt: -99,
     hitAt: -99,
+    mgHitAt: -99,
+    flybyAt: -99,
     alert: '',
     alertAt: -99,
     aaaCallAt: -99,

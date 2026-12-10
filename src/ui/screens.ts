@@ -51,7 +51,7 @@ const KEYS: [string, string][] = [
   ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
   ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
   ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],
-  ['N   M', 'COMMS / CAMERA / SECTOR MAP'],
+  ['N  9  M', 'SCREEN PAGE / CAM-MAP / SECTOR MAP'],
   ['H   U', 'FULL HUD VIEW / WINDOW HUD'],
   ['V   O', 'SOUND / RETRO PIXELS'],
   ['P  ESC', 'PAUSE'],

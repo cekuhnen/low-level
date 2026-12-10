@@ -370,6 +370,34 @@ describe('damage', () => {
     expect(damaging).toBeLessThan(130);
   });
 
+  it('machine gun rounds can put a system out of action but never wreck one', () => {
+    const d = createDamage();
+    const rand = rng(7);
+    for (let i = 0; i < 500; i++) hitHeli(d, 'mg', rand);
+    expect(d.systems.every((s) => s <= 1)).toBe(true);
+  });
+
+  it('a bunker burst at point-blank range does harm once at most', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const { c, h, world } = setup([['bunker', 0, -150]], 20);
+      c.rand = rng(seed);
+      // let it open fire, then follow one burst until its rounds are spent
+      for (let t = 0; t < 30 && c.threats[0].burst === 0; t += DT) enemies(c, h, world, DT);
+      enemies(c, h, world, 1.4);
+      expect(c.damage.hits).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('near misses crack past', () => {
+    const { c, h, world } = setup([['zsu', 0, -800]], 60);
+    let cracks = 0;
+    for (let t = 0; t < 30; t += DT) {
+      enemies(c, h, world, DT, true);
+      cracks += c.events.filter((e) => e.sound === 'flyby').length;
+    }
+    expect(cracks).toBeGreaterThan(0);
+  });
+
   it('four damaging hits cost all power', () => {
     const d = createDamage();
     const rand = rng(9);

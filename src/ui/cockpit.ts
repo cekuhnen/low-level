@@ -124,6 +124,7 @@ export function drawCockpit(g: Gfx, s: CockpitState) {
   if (s.windowHud) drawCockpitHud(g, s, VIEW_CENTRE_Y);
   else if (!s.classicSight) drawGunsight(g);
   drawTargeting(g, s, VIEW_CENTRE_Y);
+  drawRadioLine(g, s);
   art.draw(g, 'front', s.night);
   drawDamageLamps(g, s.damage, s.clock);
   drawBars(g, s.heli);
@@ -367,8 +368,22 @@ function drawThreat(g: Gfx, blips: Blip[], clock: number) {
 
 // ---------------------------------------------------------------- centre screen
 
-/** How long a new radio message stays on the camera page. */
-const MESSAGE_SECONDS = 6;
+/** How long a new radio message stays along the foot of the window. */
+const MESSAGE_SECONDS = 10;
+
+/** The latest radio message, along the foot of the window, whatever the centre screen shows. */
+function drawRadioLine(g: Gfx, s: CockpitState) {
+  if (!s.message || s.messageAge >= MESSAGE_SECONDS) return;
+  const lines = wrapText(s.message, 40).slice(0, 3);
+  const w = Math.max(...lines.map((l) => l.length)) * 4 + 4;
+  const h = lines.length * 6 + 2;
+  const top = 114 - h;
+  // fades out over the last second
+  g.ctx.globalAlpha = Math.min(1, MESSAGE_SECONDS - s.messageAge);
+  g.rect(160 - w / 2, top, w, h, 'rgba(0,10,4,0.7)');
+  lines.forEach((l, i) => g.text(l, 160, top + 1.5 + i * 6, '#ffd060', 'small', 'center'));
+  g.ctx.globalAlpha = 1;
+}
 
 function drawMfd(g: Gfx, s: CockpitState) {
   const blink = Math.floor(s.clock * 2.5) % 2 === 0;
@@ -402,15 +417,10 @@ function drawMfd(g: Gfx, s: CockpitState) {
     });
   } else {
     g.rect(r.x, r.y, r.w, r.h, '#031008');
-    const lines = wrapText(s.message, 11).slice(0, 4);
-    lines.forEach((l, i) => g.text(l, r.x + 2, r.y + 3 + i * 9, DIGITS));
-  }
-  // a fresh message runs across the foot of the camera or map page for a few seconds
-  if (s.crtMode !== 'msg' && s.message && s.messageAge < MESSAGE_SECONDS) {
-    const lines = wrapText(s.message, 16).slice(0, 2);
-    const h = lines.length * 6 + 2;
-    g.rect(r.x, r.y + r.h - h, r.w, h, 'rgba(0,10,4,0.85)');
-    lines.forEach((l, i) => g.text(l, r.x + 2, r.y + r.h - h + 1.5 + i * 6, '#ffd060', 'small'));
+    // short messages in the big digits; a long one drops to the small font so all of it fits
+    const big = wrapText(s.message, 11);
+    if (big.length <= 4) big.forEach((l, i) => g.text(l, r.x + 2, r.y + 3 + i * 9, DIGITS));
+    else wrapText(s.message, 16).slice(0, 6).forEach((l, i) => g.text(l, r.x + 2, r.y + 2 + i * 6.3, DIGITS, 'small'));
   }
   // scanlines over the screen
   for (let y = r.y + 1; y < r.y + r.h; y += 2) g.rect(r.x, y, r.w, 0.35, 'rgba(0,0,0,0.25)');

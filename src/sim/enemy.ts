@@ -12,6 +12,8 @@
 // Realistic flight: the ZSU-23-4 fires long bursts, a stream of tracer you can see and get out
 // of the way of. Its sight lags your changes of speed, so the stream trails a jink; each round
 // that connects counts less, and losing you (hill, chaff) cuts the burst short.
+// A bunker's rifle-calibre machine gun can put one system out of action per burst, never wreck it.
+// Near misses crack past the helicopter (fly-by sound) before the gun's report arrives.
 // The S-60 57mm throws clips of four shells fuzed to burst where you will be when they arrive,
 // a few seconds later: change speed, height or heading and they burst where you were.
 // Most burst a little short, so you see them ahead of you, and their splinters carry onward.
@@ -79,6 +81,12 @@ const BUNKER_SAM_MIN = 1000;
 const ZSU_BURST = 20;
 /** Chance a connecting bunker round counts: a rifle-calibre MG hurts far less than 23 mm. */
 const MG_HARM = 0.3;
+/** After a machine gun round does harm, further MG rounds only rattle off the armour for this long, seconds. */
+const MG_HARM_GAP = 1.5;
+/** Rounds passing closer than this crack past (fly-by sound), metres. */
+const FLYBY_RANGE = 30;
+/** Fewest seconds between fly-by cracks, so a stream of fire does not turn into noise. */
+const FLYBY_GAP = 0.07;
 /** Seconds between the rounds of a bunker's machine gun, about 600 a minute. */
 const MG_GAP = 0.1;
 /** The long burst: how long, rounds a second, and the pause after it, seconds. */
@@ -267,7 +275,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       st.owed -= MG_GAP;
       st.burst--;
       // lead the target; a fast mover is harder to hit
-      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, u.kind === 'bunker' ? MG_HARM : undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0);
+      fireRound(c, uc, hc, hv, (0.007 + 0.006 * clamp(kt / 100, 0, 1)) * c.skill.spread, u.kind === 'bunker' ? MG_HARM : undefined, u.kind === 'zsu' && st.shots++ % TRACER_EVERY !== 0, u.kind === 'bunker');
     }
     if (st.clip > 0) {
       if (!st.seen) st.clip = 0;
@@ -316,7 +324,7 @@ function callAaa(c: Combat, h: Heli, from: Vec3, dist: number, what: string) {
   c.alertAt = c.time;
 }
 
-function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, harm?: number, dark?: boolean) {
+function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, harm?: number, dark?: boolean, mg?: boolean) {
   const t = len(sub(hc, from)) / ROUND_SPEED;
   const aim = add(hc, hv, t);
   aim[1] += 0.5 * G * t * t;
@@ -326,7 +334,7 @@ function fireRound(c: Combat, from: Vec3, hc: Vec3, hv: Vec3, sigma: number, har
   const up = norm([-dir[0] * dir[1], dir[0] * dir[0] + dir[2] * dir[2], -dir[2] * dir[1]]);
   const g = () => gauss(c.rand);
   dir = norm(add(add(dir, side, g() * sigma), up, g() * sigma));
-  c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5, harm, dark });
+  c.enemyRounds.push({ p: [...from] as Vec3, v: [dir[0] * ROUND_SPEED, dir[1] * ROUND_SPEED, dir[2] * ROUND_SPEED], life: 3.5, harm, dark, mg });
 }
 
 function gauss(rand: () => number): number {
@@ -382,6 +390,15 @@ function splinterDistance(hc: Vec3, burst: Vec3, dir: Vec3): number {
   return Math.hypot(across, along > 0 ? along / SPLINTER_THROW : along);
 }
 
+/** The point of segment a-b nearest to p: the point, its distance, and how far along (0..1). */
+function closestOnSegment(a: Vec3, b: Vec3, p: Vec3): { p: Vec3; d: number; t: number } {
+  const ab = sub(b, a);
+  const l2 = dot(ab, ab);
+  const t = l2 > 0 ? clamp(dot(sub(p, a), ab) / l2, 0, 1) : 0;
+  const q = add(a, ab, t);
+  return { p: q, d: len(sub(p, q)), t };
+}
+
 /** "4 O'CLOCK": where a point lies around the helicopter, nose at twelve. */
 export function clockBearing(h: Heli, x: number, z: number): string {
   const b = Math.atan2(x - h.x, -(z - h.z)) - h.heading;
@@ -400,10 +417,13 @@ function launchMissile(c: Combat, h: Heli, from: Vec3, hc: Vec3, seeker: Seeker)
   c.alertAt = c.time;
 }
 
-function hurt(c: Combat, kind: 'gun' | 'missile') {
-  const hurtList = hitHeli(c.damage, kind, c.rand);
+function hurt(c: Combat, kind: 'gun' | 'mg' | 'missile') {
   c.hitAt = c.time;
   c.events.push({ sound: 'hit', p: [0, 0, 0] });
+  // the rest of a machine gun burst only rattles off the airframe
+  if (kind === 'mg' && c.time - c.mgHitAt < MG_HARM_GAP) return;
+  const hurtList = hitHeli(c.damage, kind, c.rand);
+  if (kind === 'mg' && hurtList.length) c.mgHitAt = c.time;
   if (hurtList.length) {
     const sys = SYSTEMS[hurtList[0]];
     const state = c.damage.systems[hurtList[0]] === 2 ? 'DESTROYED' : 'DAMAGED';
@@ -420,8 +440,19 @@ function stepEnemyRounds(c: Combat, h: Heli, world: World, dt: number) {
     const p1 = add(r.p, r.v, dt);
     r.life -= dt;
     if (!h.crashed && segmentSphere(r.p, p1, hc, HELI_RADIUS) >= 0) {
-      if (r.harm === undefined || c.rand() < r.harm) hurt(c, 'gun');
+      if (r.harm === undefined || c.rand() < r.harm) hurt(c, r.mg ? 'mg' : 'gun');
       continue;
+    }
+    // a near miss cracks past: the round is faster than sound, so you hear it before the gun
+    if (!h.crashed && !r.passed) {
+      const miss = closestOnSegment(r.p, p1, hc);
+      if (miss.d < FLYBY_RANGE && miss.t < 1) {
+        r.passed = true;
+        if (c.time - c.flybyAt >= FLYBY_GAP) {
+          c.flybyAt = c.time;
+          c.events.push({ sound: 'flyby', p: miss.p });
+        }
+      }
     }
     if (p1[1] <= terrainHeight(world, p1[0], p1[2])) continue;
     r.p = p1;
