@@ -88,6 +88,8 @@ export interface Heli {
   onGround: boolean;
   crashed: boolean;
   crashReason: string;
+  /** Speed when it hit the ground, m/s (crashes only). */
+  crashSpeed: number;
   lastLanding: LandingResult | null;
   time: number;
   // derived each step, for gauges
@@ -137,7 +139,7 @@ export function createHeli(x: number, z: number, heading: number, y = 0): Heli {
     lever: 0, coll: 0,
     engOn: [false, false], eng: [0, 0], rotorEngaged: false, rotor: 0,
     fuel: [156, 218], dryLb: 20231 - 374 * FUEL_LB_PER_GAL,
-    onGround: true, crashed: false, crashReason: '', lastLanding: null, time: 0,
+    onGround: true, crashed: false, crashReason: '', crashSpeed: 0, lastLanding: null, time: 0,
     thrustRatio: 0, agl: 0,
   };
 }
@@ -459,6 +461,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
         else reason = 'DESCENDED TOO FAST';
         h.crashed = true;
         h.crashReason = reason;
+        h.crashSpeed = Math.hypot(sink, speed);
         ev.crash = reason;
       }
       h.lastLanding = result;

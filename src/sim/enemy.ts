@@ -24,6 +24,7 @@
 // and an alerted group tracks you twice as fast for a while. You are MASKED when no enemy
 // within 6 km has a line of sight to you (or ground clutter hides you from it).
 
+import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
@@ -428,6 +429,11 @@ function hurt(c: Combat, kind: 'gun' | 'mg' | 'missile') {
     const sys = SYSTEMS[hurtList[0]];
     const state = c.damage.systems[hurtList[0]] === 2 ? 'DESTROYED' : 'DAMAGED';
     c.alert = `HIT! ${sys} ${state}`;
+    // splinters through the canopy
+    if (hurtList.some((i) => COCKPIT_SYSTEMS.includes(i)) && c.rand() < WOUND_CHANCE[kind]) {
+      c.wounds++;
+      c.alert = 'HIT! PILOT WOUNDED';
+    }
     c.alertAt = c.time;
   }
 }

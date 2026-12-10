@@ -15,6 +15,7 @@ import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/fl
 import { KT } from '../sim/math';
 import { dryWeight, fuelTanks, storesFor, type Loadout } from '../sim/loadout';
 import { objectiveDone, SKIES, type Mission } from '../sim/mission';
+import { decideFate, enemyNear, type Fate, type PilotStatus } from '../sim/fate';
 import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
@@ -64,6 +65,10 @@ export interface FlightReport {
   /** A training flight: shown in the debrief but not scored or recorded. */
   training: boolean;
   night: boolean;
+  /** Hurt in flight or in the crash: a Purple Heart. */
+  wounded: boolean;
+  /** Killed or taken prisoner ends the pilot's career. */
+  status: PilotStatus;
 }
 
 type Mode = 'flying' | 'map' | 'paused' | 'ended' | 'challenge' | 'landed' | 'damage';
@@ -101,6 +106,7 @@ export class Game {
   private done = false;
   private acc = 0;
   private ending: Ending = 'abort';
+  private fate: Fate = { wounded: false, status: 'active' };
   private primaryDone = false;
   private secondaryDone = false;
   private combat!: Combat;
@@ -169,6 +175,8 @@ export class Game {
       hits: this.combat.damage.hits,
       friendlyKills: this.combat.friendlyKills,
       lines: this.resultLines,
+      wounded: this.fate.wounded,
+      status: this.fate.status,
     };
   }
 
@@ -178,6 +186,7 @@ export class Game {
     this.heli.dryLb = dryWeight(this.loadout);
     this.heli.fuel = fuelTanks(this.loadout);
     this.ending = 'abort';
+    this.fate = { wounded: false, status: 'active' };
     this.primaryDone = false;
     this.secondaryDone = false;
     this.mode = 'flying';
@@ -731,7 +740,18 @@ export class Game {
   private crashed = false;
 
   private end(lines: string[], crashed: boolean) {
-    this.resultLines = lines;
+    const h = this.heli;
+    this.fate = decideFate({
+      ending: this.ending, shotDown: !!this.combat.downed, impact: h.crashSpeed, wounds: this.combat.wounds,
+      enemyNear: enemyNear(this.combat.units, h.x, h.z), training: this.training, rand: this.combat.rand,
+    });
+    const f = this.fate;
+    const fateLine = f.status === 'kia' ? 'You were {ink:killed in action}.'
+      : f.status === 'mia' ? `${f.wounded ? 'Wounded, you' : 'You'} were {ink:taken prisoner}. You are missing in action.`
+      : f.wounded ? 'You were {ink:wounded}.' : '';
+    // the pilot's fate goes straight after how it ended
+    if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
+    this.resultLines = lines.filter(Boolean);
     this.crashed = crashed;
     this.mode = 'ended';
     this.endTimer = 0;

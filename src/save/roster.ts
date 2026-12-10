@@ -2,6 +2,7 @@
 // releases can read older saves.
 
 import type { Medal } from '../sim/career';
+import type { PilotStatus } from '../sim/fate';
 import type { EnemyLine } from '../sim/mission';
 import type { Style } from '../sim/scoring';
 
@@ -19,7 +20,7 @@ export interface Pilot {
   best: number;
   reprimands: number;
   medals: Partial<Record<Medal, number>>;
-  status: 'active' | 'kia' | 'mia';
+  status: PilotStatus;
 }
 
 /** One of the best single missions ever flown on this computer. */

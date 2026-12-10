@@ -305,7 +305,7 @@ export class RealityScreen extends Menu {
 
 export class DebriefScreen extends Menu {
   private score: Score;
-  private change: CareerChange = { promoted: false, medal: null, reprimand: false };
+  private change: CareerChange = { promoted: false, medal: null, purpleHeart: false, reprimand: false };
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -317,7 +317,12 @@ export class DebriefScreen extends Menu {
       recordMission(p, this.score.total, r.kills.length);
       if (this.score.total > 0) recordTop(app.roster, { rank: p.rank, name: p.name, points: this.score.total, medals: '' });
     }
-    this.change = applyCareer(p, { points: this.score.total, primary: r.primary, secondary: r.secondary, training: r.training, aborted: r.ending === 'abort' });
+    const lost = scored && r.status !== 'active';
+    this.change = applyCareer(p, {
+      points: this.score.total, primary: r.primary, secondary: r.secondary, training: r.training, aborted: r.ending === 'abort',
+      wounded: scored && r.wounded, lost,
+    });
+    if (lost) p.status = r.status;
     // the board shows the decorations the pilot holds after this mission
     const top = app.roster.top.find((t) => t.name === p.name && t.points === this.score.total && t.medals === '');
     if (top) Object.assign(top, { rank: p.rank, medals: medalLine(p.medals) });
@@ -325,9 +330,9 @@ export class DebriefScreen extends Menu {
   }
 
   private next() {
-    const m = this.change.medal;
-    if (m) this.app.go(new CeremonyScreen(this.app, m, this.r.training));
-    else this.app.go(new RecordScreen(this.app));
+    const c = this.change;
+    const medals = [c.medal, c.purpleHeart && c.medal !== 'ph' ? 'ph' as const : null].filter((m): m is Medal => !!m);
+    this.app.go(medals.length ? new CeremonyScreen(this.app, medals, this.r.training) : new RecordScreen(this.app));
   }
 
   protected key(code: string) {
@@ -345,7 +350,11 @@ export class DebriefScreen extends Menu {
     const end = r.ending === 'crash' ? ' {red:You did not bring the aircraft back.}'
       : r.ending === 'field' ? ' You set down {blue:away from a friendly base}.' : '';
     const own = r.friendlyKills > 0 ? ` {red:${r.friendlyKills} of our own units were destroyed.}` : '';
-    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}`;
+    const fate = r.training || r.ending === 'abort' ? ''
+      : r.status === 'kia' ? ' {red:You were killed in action.}'
+      : r.status === 'mia' ? ' {red:You were taken prisoner and are listed missing in action.}'
+      : r.wounded ? ' {red:You were wounded.}' : '';
+    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}`;
   }
 
   protected draw(g: Gfx) {
@@ -385,7 +394,9 @@ export class DebriefScreen extends Menu {
       const by = y + 9, bh = Math.max(36, 184 - by);
       g.rect(14, by + 2, W - 26, bh, '#606068');
       g.rect(12, by, W - 26, bh, P.ink);
-      drawMedal(g, { x: W / 2 - 14, y: by + 3, w: 28, h: bh - 6 }, c.medal);
+      const both = c.purpleHeart && c.medal !== 'ph';
+      drawMedal(g, { x: W / 2 - 14 - (both ? 24 : 0), y: by + 3, w: 28, h: bh - 6 }, c.medal);
+      if (both) drawMedal(g, { x: W / 2 + 10, y: by + 3, w: 28, h: bh - 6 }, 'ph');
     }
     button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
   }
@@ -424,12 +435,22 @@ function drawCeremonyScene(g: Gfx, medal: Medal) {
 }
 
 export class CeremonyScreen extends Menu {
-  constructor(app: App, private medal: Medal, private training: boolean) {
+  /** The first medal is presented here; the rest follow, one scene each. */
+  constructor(app: App, private medals: Medal[], private training: boolean) {
     super(app);
   }
 
+  private get medal(): Medal {
+    return this.medals[0];
+  }
+
+  private next() {
+    const rest = this.medals.slice(1);
+    this.app.go(rest.length ? new CeremonyScreen(this.app, rest, this.training) : new RecordScreen(this.app));
+  }
+
   protected key(code: string) {
-    if (code === 'Enter' || code === 'Space' || code === 'Escape') this.app.go(new RecordScreen(this.app));
+    if (code === 'Enter' || code === 'Space' || code === 'Escape') this.next();
   }
 
   protected draw(g: Gfx) {
@@ -437,14 +458,18 @@ export class CeremonyScreen extends Menu {
     drawCeremonyScene(g, this.medal);
     const p = this.app.pilot;
     const name = p ? p.name : 'PILOT';
-    g.text(`Congratulations, ${name}.`, 10, 126, '#ffffff', 'body');
+    const status = p?.status ?? 'active';
+    const head = status === 'kia' ? `In memory of ${name}.` : status === 'mia' ? `For ${name}, missing in action.` : `Congratulations, ${name}.`;
+    g.text(head, 10, 126, '#ffffff', 'body');
     const why = this.training ? 'Your performance in training was superior.'
+      : this.medal === 'ph' ? (status === 'kia' ? 'For wounds received in action that proved fatal,' : 'For wounds received in action against an armed enemy,')
       : this.medal === 'acm' ? 'For meritorious service in action against the enemy,'
       : 'For gallantry in action against an armed enemy,';
     const end = this.training ? ` You receive the ${MEDALS[this.medal].name.toLowerCase().replace(/(^|\s)\S/g, (t) => t.toUpperCase())}.`
+      : status === 'kia' ? ` the ${MEDALS[this.medal].name.toLowerCase().replace(/(^|\s)\S/g, (t) => t.toUpperCase())} is awarded posthumously.`
       : ` you are awarded the ${MEDALS[this.medal].name.toLowerCase().replace(/(^|\s)\S/g, (t) => t.toUpperCase())}.`;
     g.rich(why + end, 10, 142, W - 20, '#ffffff');
-    button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.app.go(new RecordScreen(this.app)), { style: 'orange' });
+    button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.next(), { style: 'orange' });
   }
 }
 
@@ -453,8 +478,15 @@ export class CeremonyScreen extends Menu {
 export class RecordScreen extends Menu {
   private confirmClear = false;
 
+  /** A pilot who did not come back has no next mission: back to the roster to pick another. */
+  private next() {
+    const p = this.app.pilot;
+    if (p && p.status !== 'active') this.app.rosterScreen();
+    else this.app.go(new NextScreen(this.app));
+  }
+
   protected key(code: string) {
-    if (code === 'Enter' || code === 'Space') this.app.go(new NextScreen(this.app));
+    if (code === 'Enter' || code === 'Space') this.next();
     else if (code === 'Escape') this.app.title();
   }
 
@@ -476,6 +508,7 @@ export class RecordScreen extends Menu {
     const p = app.pilot;
     if (p) {
       g.text(`${RANKS[p.rank]} ${p.name}`, 14, 80, P.blue, 'bold');
+      if (p.status !== 'active') g.text(p.status === 'kia' ? 'KILLED IN ACTION' : 'MISSING IN ACTION', W - 14, 89, P.red, 'small', 'right');
       g.text(`${num(p.score)} PTS.`, W - 14, 80, P.blue, 'bold', 'right');
       g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   REPRIMANDS ${p.reprimands}`, 14, 89, P.text, 'small');
       // the medal case
@@ -503,7 +536,7 @@ export class RecordScreen extends Menu {
       }, { style: 'red' });
     } else button(g, this.hits, { x: 4, y: 186, w: 120, h: 12 }, 'CLEAR TOP SCORES', () => (this.confirmClear = true), { style: 'green' });
     button(g, this.hits, { x: 132, y: 186, w: 84, h: 12 }, 'END GAME', () => app.title(), { style: 'yellow' });
-    button(g, this.hits, { x: 224, y: 186, w: 92, h: 12 }, 'CONTINUE', () => app.go(new NextScreen(app)), { style: 'cyan' });
+    button(g, this.hits, { x: 224, y: 186, w: 92, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
   }
 }
 

@@ -8,6 +8,8 @@
 //   A sergeant's first mission with an objective makes WO1.
 // - Training: completing one with an objective earns the National Defense Service Medal
 //   (once) and makes a sergeant WO1. Training is not scored.
+// - Purple Heart: for every mission in which the pilot is wounded, killed included.
+// - A pilot killed or taken prisoner gets no reprimand and no promotion; heroism still counts.
 //
 // Check from the reference video: a sergeant scoring 4,840 with both objectives gets the
 // Bronze Star and promotion to WO1.
@@ -46,11 +48,18 @@ export interface MissionResult {
   secondary: boolean;
   training: boolean;
   aborted: boolean;
+  /** Hurt in flight or in the crash. */
+  wounded?: boolean;
+  /** Killed or taken prisoner: the career ends with this mission. */
+  lost?: boolean;
 }
 
 export interface CareerChange {
   promoted: boolean;
+  /** The heroism award, or the Purple Heart when that is all there is. */
   medal: Medal | null;
+  /** A Purple Heart came with this mission (as well as `medal` when that is a heroism award). */
+  purpleHeart: boolean;
   reprimand: boolean;
 }
 
@@ -61,7 +70,7 @@ export function heroismCount(r: CareerRecord): number {
 /** Apply a finished mission to the record (its score already added). */
 export function applyCareer(r: CareerRecord, m: MissionResult): CareerChange {
   const success = m.primary || m.secondary;
-  const out: CareerChange = { promoted: false, medal: null, reprimand: false };
+  const out: CareerChange = { promoted: false, medal: null, purpleHeart: false, reprimand: false };
   const award = (k: Medal) => {
     r.medals[k] = (r.medals[k] ?? 0) + 1;
     out.medal = k;
@@ -76,13 +85,20 @@ export function applyCareer(r: CareerRecord, m: MissionResult): CareerChange {
     }
     return out;
   }
+  if (m.wounded && !m.aborted) {
+    award('ph');
+    out.purpleHeart = true;
+  }
   if (!success) {
-    r.reprimands++;
-    out.reprimand = true;
+    if (!m.lost) {
+      r.reprimands++;
+      out.reprimand = true;
+    }
     return out;
   }
   const hero = HEROISM.find(([, need]) => m.points >= need);
   if (hero) award(hero[0]);
+  if (m.lost) return out;
   const merit = r.score + 3000 * heroismCount(r) - 4000 * r.reprimands;
   const next = r.rank + 1;
   if (next < RANK_SCORE.length && (r.rank === 0 || merit >= RANK_SCORE[next])) {
