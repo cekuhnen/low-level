@@ -22,12 +22,20 @@ export interface Settings extends FlightSettings {
   training: boolean;
   /** CLASSIC pyramid hills or RUGGED mountain ranges (assignment screen). */
   terrain: TerrainKind;
+  /** The player picked the terrain themselves; until then it follows the default. */
+  terrainChosen?: boolean;
 }
 
-export function loadSettings(): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false, terrain: 'classic' };
+/** Terrain for players who have not picked one. */
+export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
+
+export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false, terrain: DEFAULT_TERRAIN };
   try {
-    return { ...d, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
+    const s: Settings = { ...d, ...JSON.parse(store.getItem(KEY) ?? '{}') };
+    // settings saved before RUGGED became the default carry CLASSIC without anyone choosing it
+    if (!s.terrainChosen) s.terrain = DEFAULT_TERRAIN;
+    return s;
   } catch {
     return d;
   }

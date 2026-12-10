@@ -269,6 +269,7 @@ export class SummaryScreen extends Menu {
       if (this.row === 2) s.realisticLanding = !s.realisticLanding;
       if (this.row === 3) {
         s.terrain = s.terrain === 'classic' ? 'rugged' : 'classic';
+        s.terrainChosen = true;
         app.rebuildWorld();
       }
       if (this.row === 4) app.roster.line = cycle([3, 2, 1] as EnemyLine[], app.roster.line, dir);
