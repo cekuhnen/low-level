@@ -4,7 +4,7 @@
 import { FULL_SCREEN } from './display';
 import type { AppContext } from './app';
 import { WorldView } from '../render/world';
-import { baseAt, type World } from '../sim/terrain';
+import { baseAt, terrainHeight, type World } from '../sim/terrain';
 import {
   createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
@@ -157,7 +157,7 @@ export class Game {
 
   private newFlight() {
     const home = this.world.home;
-    this.heli = createHeli(home.x, home.z, 0);
+    this.heli = createHeli(home.x, home.z, 0, terrainHeight(this.world, home.x, home.z));
     this.heli.dryLb = dryWeight(this.loadout);
     this.heli.fuel = fuelTanks(this.loadout);
     this.ending = 'abort';

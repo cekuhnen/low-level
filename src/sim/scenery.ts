@@ -6,7 +6,7 @@
 // nothing collides with them.
 
 import { rng } from './math';
-import { HALF, SECTOR, terrainHeight, type Building, type Strip, type World, type XZ } from './terrain';
+import { HALF, SECTOR, onLowland, type Building, type Strip, type World, type XZ } from './terrain';
 
 /** A flat four-cornered patch on the ground. */
 export interface Patch {
@@ -67,7 +67,7 @@ export function addScenery(world: World): Scenery {
   const free = (x: number, z: number, w: number, l: number) => {
     const reach = Math.hypot(w, l) / 2;
     if (nearBase(world, x, z, 350) || nearStrip(strips, x, z, reach + 2)) return false;
-    if ([-1, 0, 1].some((i) => [-1, 0, 1].some((j) => terrainHeight(world, x + i * reach, z + j * reach) > 0))) return false;
+    if ([-1, 0, 1].some((i) => [-1, 0, 1].some((j) => !onLowland(world, x + i * reach, z + j * reach)))) return false;
     return !world.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < reach + Math.hypot(b.w, b.l) / 2 + 3);
   };
 
@@ -77,7 +77,7 @@ export function addScenery(world: World): Scenery {
       const at = onRoad ? roadPoints[Math.floor(rand() * roadPoints.length)] : ([anywhere(), anywhere()] as XZ);
       const [cx, cz] = at;
       const r = town ? 260 : 120;
-      if (nearBase(world, cx, cz, r + 400) || terrainHeight(world, cx, cz) > 0) continue;
+      if (nearBase(world, cx, cz, r + 400) || !onLowland(world, cx, cz)) continue;
       if (centres.some((c) => Math.hypot(c.x - cx, c.z - cz) < c.r + r + 900)) continue;
       // streets on a turned grid, with gaps and a little disorder
       const rot = rand() * Math.PI;
@@ -159,5 +159,13 @@ export function addScenery(world: World): Scenery {
   }
   for (let i = 0; i < FARMS; i++) farmAt(anywhere(), anywhere());
 
+  // RUGGED: grass and crops only on open country, not up the mountainsides (on CLASSIC the
+  // hills simply cover them)
+  if (world.heights) {
+    const open = (p: Patch) => onLowland(world, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2);
+    scenery.tufts = scenery.tufts.filter(open);
+    scenery.parcels = scenery.parcels.filter(open);
+    scenery.rows = scenery.rows.filter(open);
+  }
   return scenery;
 }

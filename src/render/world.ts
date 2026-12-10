@@ -10,6 +10,7 @@ import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
 import type { Heightfield } from '../sim/heightfield';
+import { drapeGeometry, drapeMaterial } from './drape';
 
 const EYE_HEIGHT = 2.4;
 
@@ -60,13 +61,14 @@ function buildingMesh(b: Building): THREE.Object3D {
       group.add(cab);
     }
   }
-  group.position.set(b.x, 0, b.z);
+  group.position.set(b.x, b.y ?? 0, b.z);
   group.rotation.y = -b.rot;
   return group;
 }
 
-// RUGGED mountain colours by height (metres) and the rock that shows on steep faces
+// RUGGED colours by height above the lowland (metres), and the rock that shows on steep faces
 const BANDS: [number, string][] = [
+  [18, PAL.grass],
   [45, '#3f9c36'],
   [130, '#5a8c32'],
   [240, '#7c8238'],
@@ -77,16 +79,15 @@ const BANDS: [number, string][] = [
 ];
 const ROCK = new THREE.Color('#7a6a5a');
 
-/** One flat-shaded triangle per half cell, coloured by height and steepness; level cells are left to the ground plane. */
+/** One flat-shaded triangle per half cell, coloured by height above the lowland and steepness. */
 function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const row = f.n + 1;
   const bands = BANDS.map(([top, c]) => [top, new THREE.Color(c)] as const);
   const c = new THREE.Color();
-  const tri = (ax: number, az: number, ah: number, bx: number, bz: number, bh: number, cx: number, cz: number, ch: number) => {
+  const tri = (ax: number, az: number, ah: number, bx: number, bz: number, bh: number, cx: number, cz: number, ch: number, mean: number) => {
     pos.push(ax, ah, az, bx, bh, bz, cx, ch, cz);
-    const mean = (ah + bh + ch) / 3;
     // steepness from the face normal
     const ux = bx - ax, uy = bh - ah, uz = bz - az, vx = cx - ax, vy = ch - ah, vz = cz - az;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -95,18 +96,19 @@ function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
     c.copy(band[1]);
     // steep faces below the snow turn to bare rock
     if (mean < 560) c.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 0.35) * 2)));
-    // a faint per-facet shimmer so large slopes do not look painted
-    const k = 0.94 + 0.12 * (((Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453) % 1 + 1) % 1);
+    // a faint per-facet shimmer so large slopes do not look painted; fainter on open country
+    const k = (mean < 18 ? 0.97 : 0.94) + (mean < 18 ? 0.06 : 0.12) * (((Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453) % 1 + 1) % 1);
     c.multiplyScalar(k);
     for (let i = 0; i < 3; i++) col.push(c.r, c.g, c.b);
   };
   for (let j = 0; j < f.n; j++) {
     for (let i = 0; i < f.n; i++) {
-      const a = f.h[j * row + i], b = f.h[j * row + i + 1], cc = f.h[(j + 1) * row + i], d = f.h[(j + 1) * row + i + 1];
+      const ka = j * row + i, kb = ka + 1, kc = ka + row, kd = kc + 1;
+      const a = f.h[ka], b = f.h[kb], cc = f.h[kc], d = f.h[kd];
       const x1 = f.x0 + i * f.cell, x2 = x1 + f.cell, z1 = f.z0 + j * f.cell, z2 = z1 + f.cell;
       // the a-d diagonal, matching the height lookup; wound so the faces look up
-      if (a > 0 || d > 0 || b > 0) tri(x1, z1, a, x2, z2, d, x2, z1, b);
-      if (a > 0 || cc > 0 || d > 0) tri(x1, z1, a, x1, z2, cc, x2, z2, d);
+      tri(x1, z1, a, x2, z2, d, x2, z1, b, (f.rise[ka] + f.rise[kd] + f.rise[kb]) / 3);
+      tri(x1, z1, a, x1, z2, cc, x2, z2, d, (f.rise[ka] + f.rise[kc] + f.rise[kd]) / 3);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -181,33 +183,38 @@ export class WorldView {
     ground.rotateX(-Math.PI / 2);
     add(ground, flatMat(PAL.grass, -100));
 
+    // RUGGED: the flat layers are cut up and laid over the terrain (see drape.ts)
+    const draped = !!world.heights;
+    const layer = (color: string, order: number) => (draped ? drapeMaterial(color, order) : flatMat(color, order));
+    const shape = (g: THREE.BufferGeometry) => (draped ? drapeGeometry(g, world) : g);
+
     // fields
-    const fieldMats = [flatMat(PAL.fieldA, -90), flatMat(PAL.fieldB, -90), flatMat(PAL.fieldC, -90)];
+    const fieldMats = [layer(PAL.fieldA, -90), layer(PAL.fieldB, -90), layer(PAL.fieldC, -90)];
     for (const f of world.fields) {
       const g = new THREE.PlaneGeometry(f.w, f.l);
       g.rotateX(-Math.PI / 2);
       g.rotateY(-f.rot);
       g.translate(f.cx, 0, f.cz);
-      add(g, fieldMats[f.shade]);
+      add(shape(g), fieldMats[f.shade]);
     }
-    for (const r of world.rivers) add(stripGeometry(r), flatMat(PAL.river, -80));
-    for (const r of world.roads) add(stripGeometry(r), flatMat(PAL.road, -70));
+    for (const r of world.rivers) add(shape(stripGeometry(r)), layer(PAL.river, -80));
+    for (const r of world.roads) add(shape(stripGeometry(r)), layer(PAL.road, -70));
 
     // bases: concrete pad and landing T
     for (const b of world.bases) {
       const pad = new THREE.PlaneGeometry(b.w, b.l);
       pad.rotateX(-Math.PI / 2);
       pad.translate(b.x, 0, b.z);
-      add(pad, flatMat(PAL.concrete, -60));
-      const tMat = flatMat(PAL.white, -50);
+      add(shape(pad), layer(PAL.concrete, -60));
+      const tMat = layer(PAL.white, -50);
       const bar = new THREE.PlaneGeometry(30, 5);
       bar.rotateX(-Math.PI / 2);
       bar.translate(b.x, 0, b.z - 12);
-      add(bar, tMat);
+      add(shape(bar), tMat);
       const stem = new THREE.PlaneGeometry(5, 26);
       stem.rotateX(-Math.PI / 2);
       stem.translate(b.x, 0, b.z + 3);
-      add(stem, tMat);
+      add(shape(stem), tMat);
     }
 
     // hills: one pyramid mesh each, flat shaded so the faces read as facets
@@ -232,7 +239,9 @@ export class WorldView {
     if (world.heights) {
       const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const mountains = new THREE.Mesh(ruggedGeometry(world.heights), mat);
-      mountains.renderOrder = 0;
+      // after the far plain, before the layers laid over it
+      mountains.renderOrder = -99;
+      mountains.frustumCulled = false;
       scene.add(mountains);
     }
 

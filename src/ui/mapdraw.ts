@@ -54,8 +54,9 @@ function reliefRuns(world: World): ReliefRun[] {
       let b = -1;
       if (i < f.n) {
         const k = j * row + i;
-        const mean = (f.h[k] + f.h[k + 1] + f.h[k + row] + f.h[k + row + 1]) / 4;
-        b = mean < 8 ? -1 : Math.min(RELIEF_COLS.length - 1, Math.floor(mean / RELIEF_STEP));
+        // height above the lowland, so the gentle swells of open country stay green
+        const mean = (f.rise[k] + f.rise[k + 1] + f.rise[k + row] + f.rise[k + row + 1]) / 4;
+        b = mean < 15 ? -1 : Math.min(RELIEF_COLS.length - 1, Math.floor(mean / RELIEF_STEP));
       }
       if (b !== band) {
         if (band >= 0) runs.push({ x: f.x0 + start * f.cell, z: f.z0 + j * f.cell, w: (i - start) * f.cell, l: f.cell, band });

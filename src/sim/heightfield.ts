@@ -1,10 +1,11 @@
-// RUGGED terrain: a height grid of connected mountain ranges with valley floors at ground
-// level. Each grid cell is split into two triangles along the same diagonal the renderer
-// uses, and heights are interpolated on those triangles, so what you see is exactly what
-// blocks a shot or catches a rotor.
+// RUGGED terrain: a height grid of rolling lowland with connected mountain ranges on top.
+// Each grid cell is split into two triangles along the same diagonal the renderer uses, and
+// heights are interpolated on those triangles, so what you see is exactly what blocks a shot
+// or catches a rotor.
 //
-// Mountains are pushed back from rivers, roads and bases, so those run along valley floors
-// and through passes, and the flat ground layers (fields, rivers, roads, pads) stay at y = 0.
+// Mountains are pushed back from rivers and bases. Rivers sit in a smoothed bed below their
+// banks, roads are routed along valleys and over passes and cut an even bed of their own,
+// and the bases sit on a levelled pad.
 
 import { clamp, rng, smoothstep } from './math';
 
@@ -18,15 +19,21 @@ export interface Heightfield {
   n: number;
   /** Vertex heights, row by row along x: index = j * (n + 1) + i. */
   h: Float32Array;
+  /** Height of the gentle lowland under each vertex, before mountains, rivers and roads. */
+  low: Float32Array;
+  /** How far each vertex stands above the lowland: 0 on open country, large on mountains. */
+  rise: Float32Array;
 }
 
 /** Cell size of the grid. Big enough that the facets read as facets. */
 export const RUGGED_CELL = 100;
 /** Highest a ridge can climb before the clearance masks, in metres. */
 const PEAK = 640;
+/** The lowland's swell, in metres: long low hills and dips between the ranges. */
+const SWELL = 75;
 
 export interface Clearance {
-  /** Polylines that keep mountains back (rivers and roads), with the flat half-width each side. */
+  /** Polylines that keep mountains back (rivers), with the flat half-width each side. */
   strips: { pts: [number, number][]; flat: number; ramp: number }[];
   /** Round flat areas (bases), with the radius kept flat and the ramp beyond it. */
   spots: { x: number; z: number; flat: number; ramp: number }[];
@@ -132,32 +139,238 @@ export function buildRugged(seed: number, size: number, margin: number, clear: C
   const n = Math.ceil((size + 2 * margin) / cell);
   const x0 = -(n * cell) / 2;
   const z0 = x0;
-  const h = new Float32Array((n + 1) * (n + 1));
+  const count = (n + 1) * (n + 1);
+  const h = new Float32Array(count);
+  const low = new Float32Array(count);
+  const rise = new Float32Array(count);
   const big = valueNoise(seed * 7 + 1);
   const crest = valueNoise(seed * 13 + 5);
   const fine = valueNoise(seed * 19 + 11);
+  const swell = valueNoise(seed * 23 + 2);
+  const mesa = valueNoise(seed * 29 + 8);
   const edge = n * cell / 2;
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
       const x = x0 + i * cell, z = z0 + j * cell;
+      // level out toward the edge of the grid, to meet the flat plain beyond
+      const out = Math.max(Math.abs(x), Math.abs(z));
+      const keep = 1 - smoothstep(edge - margin * 0.6, edge - cell, out);
+      // near rivers and bases the ground falls away into broad troughs
+      const clearM = clearanceMask(clear, x, z);
+      // rolling lowland: long swells with a little ripple on them
+      const l = keep * (0.15 + 0.85 * clearM) * (Math.max(0, SWELL * (fbm(swell, x / 2600, z / 2600, 3) - 0.3)) + 6 * fbm(swell, x / 700 + 40, z / 700, 2));
+      low[j * (n + 1) + i] = l;
       // where the ranges are: broad blobs a few kilometres across
       const c = fbm(big, x / 4200, z / 4200, 3);
       const range = smoothstep(0.43, 0.6, c);
-      if (range <= 0) continue;
-      // crests and side spurs inside a range
-      const r = ridged(crest, x / 2300, z / 2300, 4);
-      const d = fbm(fine, x / 450, z / 450, 2);
-      let v = PEAK * range * (0.12 + 0.88 * Math.pow(r, 1.35)) * (0.82 + 0.36 * d);
-      // keep rivers, roads and bases on the valley floor
-      v *= clearanceMask(clear, x, z);
-      // level out toward the edge of the grid
-      const out = Math.max(Math.abs(x), Math.abs(z));
-      v *= 1 - smoothstep(edge - margin * 0.6, edge - cell, out);
-      // the lowest slivers would only be a few metres high: drop them so valley floors stay clean
-      h[j * (n + 1) + i] = v < 6 ? 0 : v;
+      let v = 0;
+      if (range > 0) {
+        // crests and side spurs inside a range
+        const r = ridged(crest, x / 2300, z / 2300, 4);
+        const d = fbm(fine, x / 450, z / 450, 2);
+        v = PEAK * range * (0.12 + 0.88 * Math.pow(r, 1.35)) * (0.82 + 0.36 * d);
+        // here and there the slopes break into terraces and flat-topped mesas
+        const m = smoothstep(0.56, 0.68, fbm(mesa, x / 3000, z / 3000, 2));
+        if (m > 0) {
+          const step = 85;
+          const t = v / step, f = Math.floor(t);
+          v += m * (step * (f + smoothstep(0.3, 0.7, t - f)) - v);
+        }
+        // keep rivers and bases on the valley floor
+        v *= clearM * keep;
+        // the lowest slivers would only be a few metres high: drop them so valley floors stay clean
+        if (v < 6) v = 0;
+      }
+      rise[j * (n + 1) + i] = v;
+      h[j * (n + 1) + i] = l + v;
     }
   }
-  return { x0, z0, cell, n, h };
+  return { x0, z0, cell, n, h, low, rise };
+}
+
+// ------------------------------------------------------------------------- shaping
+
+/**
+ * Lay a level bed along a polyline: within `flat` of it the ground is set to the bed level
+ * (interpolated along the line from `levels`, one per point), easing back to the ground as it
+ * was over `ramp` beyond that.
+ */
+export function carveStrip(f: Heightfield, pts: [number, number][], levels: number[], flat: number, ramp: number) {
+  const row = f.n + 1;
+  const reach = flat + ramp;
+  const best = new Float32Array(row * row).fill(Infinity);
+  const target = new Float32Array(row * row);
+  for (let s = 0; s < pts.length - 1; s++) {
+    const [ax, az] = pts[s], [bx, bz] = pts[s + 1];
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz || 1;
+    const i1 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - f.x0) / f.cell));
+    const i2 = Math.min(f.n, Math.ceil((Math.max(ax, bx) + reach - f.x0) / f.cell));
+    const j1 = Math.max(0, Math.floor((Math.min(az, bz) - reach - f.z0) / f.cell));
+    const j2 = Math.min(f.n, Math.ceil((Math.max(az, bz) + reach - f.z0) / f.cell));
+    for (let j = j1; j <= j2; j++) {
+      for (let i = i1; i <= i2; i++) {
+        const x = f.x0 + i * f.cell, z = f.z0 + j * f.cell;
+        const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1);
+        const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+        const k = j * row + i;
+        if (d < reach && d < best[k]) {
+          best[k] = d;
+          target[k] = levels[s] + (levels[s + 1] - levels[s]) * t;
+        }
+      }
+    }
+  }
+  for (let k = 0; k < best.length; k++) {
+    if (best[k] === Infinity) continue;
+    const w = smoothstep(flat, flat + ramp, best[k]);
+    f.h[k] = target[k] + (f.h[k] - target[k]) * w;
+  }
+}
+
+/** Level a round pad at `level`, easing back to the ground over `ramp`. */
+export function levelSpot(f: Heightfield, x: number, z: number, radius: number, ramp: number, level: number) {
+  const row = f.n + 1;
+  for (let j = 0; j <= f.n; j++) {
+    const vz = f.z0 + j * f.cell;
+    if (Math.abs(vz - z) > radius + ramp) continue;
+    for (let i = 0; i <= f.n; i++) {
+      const vx = f.x0 + i * f.cell;
+      const d = Math.hypot(vx - x, vz - z);
+      if (d >= radius + ramp) continue;
+      const k = j * row + i;
+      f.h[k] = level + (f.h[k] - level) * smoothstep(radius, radius + ramp, d);
+    }
+  }
+}
+
+/** After shaping: how far each vertex stands above the lowland. */
+export function updateRise(f: Heightfield) {
+  for (let k = 0; k < f.h.length; k++) f.rise[k] = Math.max(0, f.h[k] - f.low[k]);
+}
+
+/** Heights sampled along a polyline, every point. */
+export function levelsAlong(f: Heightfield, pts: [number, number][]): number[] {
+  return pts.map(([x, z]) => fieldHeight(f, x, z));
+}
+
+/** Smooth a list of heights with a running average over `half` points each side. */
+export function smoothLevels(v: number[], half: number): number[] {
+  return v.map((_, i) => {
+    let sum = 0, n = 0;
+    for (let k = Math.max(0, i - half); k <= Math.min(v.length - 1, i + half); k++) {
+      sum += v[k];
+      n++;
+    }
+    return sum / n;
+  });
+}
+
+// ------------------------------------------------------------------------- roads
+
+/**
+ * The cheapest way over the grid from `from` to `to`, as a road builder sees it: climbing is
+ * dear, mountains dearer, so the route runs along valleys and crosses ranges at their passes.
+ * Returns a smoothed polyline with the exact end points.
+ */
+export function routeRoad(f: Heightfield, from: [number, number], to: [number, number]): [number, number][] {
+  const row = f.n + 1;
+  const idx = ([x, z]: [number, number]) => {
+    const i = clamp(Math.round((x - f.x0) / f.cell), 0, f.n), j = clamp(Math.round((z - f.z0) / f.cell), 0, f.n);
+    return j * row + i;
+  };
+  const start = idx(from), goal = idx(to);
+  const gi = goal % row, gj = Math.floor(goal / row);
+  const cost = new Float32Array(row * row).fill(Infinity);
+  const prev = new Int32Array(row * row).fill(-1);
+  const done = new Uint8Array(row * row);
+  // binary min-heap on priority
+  const hp: number[] = [];
+  const hk: number[] = [];
+  const swap = (x: number, y: number) => {
+    [hp[x], hp[y]] = [hp[y], hp[x]];
+    [hk[x], hk[y]] = [hk[y], hk[x]];
+  };
+  const push = (p: number, k: number) => {
+    hp.push(p);
+    hk.push(k);
+    let c = hp.length - 1;
+    while (c > 0) {
+      const par = (c - 1) >> 1;
+      if (hp[par] <= hp[c]) break;
+      swap(par, c);
+      c = par;
+    }
+  };
+  const pop = (): number => {
+    const top = hk[0];
+    const lp = hp.pop()!, lk = hk.pop()!;
+    if (hp.length) {
+      hp[0] = lp;
+      hk[0] = lk;
+      let c = 0;
+      for (;;) {
+        const l = c * 2 + 1, r = l + 1;
+        let m = c;
+        if (l < hp.length && hp[l] < hp[m]) m = l;
+        if (r < hp.length && hp[r] < hp[m]) m = r;
+        if (m === c) break;
+        swap(m, c);
+        c = m;
+      }
+    }
+    return top;
+  };
+  const steps = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [2, 1], [1, 2], [-2, 1], [-1, 2], [2, -1], [1, -2], [-2, -1], [-1, -2]];
+  cost[start] = 0;
+  push(0, start);
+  while (hp.length) {
+    const k = pop();
+    if (done[k]) continue;
+    done[k] = 1;
+    if (k === goal) break;
+    const i = k % row, j = Math.floor(k / row);
+    for (const [di, dj] of steps) {
+      const ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni > f.n || nj > f.n) continue;
+      const nk = nj * row + ni;
+      if (done[nk]) continue;
+      const len = Math.hypot(di, dj) * f.cell;
+      const grade = Math.abs(f.h[nk] - f.h[k]) / len;
+      const up = (f.rise[nk] + f.rise[k]) / 2;
+      const c = cost[k] + len * (1 + 60 * grade * grade + up / 60);
+      if (c < cost[nk]) {
+        cost[nk] = c;
+        prev[nk] = k;
+        push(c + Math.hypot(ni - gi, nj - gj) * f.cell, nk);
+      }
+    }
+  }
+  const path: [number, number][] = [];
+  for (let k = goal; k !== -1; k = prev[k]) path.push([f.x0 + (k % row) * f.cell, f.z0 + Math.floor(k / row) * f.cell]);
+  path.reverse();
+  if (path.length < 2) return [from, to];
+  path[0] = from;
+  path[path.length - 1] = to;
+  // round off the grid's corners
+  let pts = path;
+  for (let it = 0; it < 3; it++) {
+    const out: [number, number][] = [pts[0]];
+    for (let q = 0; q < pts.length - 1; q++) {
+      const [ax, az] = pts[q], [bx, bz] = pts[q + 1];
+      out.push([ax * 0.75 + bx * 0.25, az * 0.75 + bz * 0.25], [ax * 0.25 + bx * 0.75, az * 0.25 + bz * 0.75]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+  }
+  // thin out to about one point every 40 m
+  const thin: [number, number][] = [pts[0]];
+  for (let q = 1; q < pts.length - 1; q++) {
+    const [lx, lz] = thin[thin.length - 1];
+    if (Math.hypot(pts[q][0] - lx, pts[q][1] - lz) >= 40) thin.push(pts[q]);
+  }
+  thin.push(pts[pts.length - 1]);
+  return thin;
 }
 
 // ------------------------------------------------------------------------- lookup
@@ -173,6 +386,19 @@ export function sampleField(f: Heightfield, x: number, z: number): { h: number; 
   // split along the a-d diagonal, as the mesh is
   if (fx >= fz) return { h: a + (b - a) * fx + (d - b) * fz, gx: (b - a) / f.cell, gz: (d - b) / f.cell };
   return { h: a + (c - a) * fz + (d - c) * fx, gx: (d - c) / f.cell, gz: (c - a) / f.cell };
+}
+
+/** Any per-vertex value of the grid, interpolated on the same triangles. */
+export function fieldValue(f: Heightfield, arr: Float32Array, x: number, z: number): number {
+  const u = (x - f.x0) / f.cell, w = (z - f.z0) / f.cell;
+  const i = Math.floor(u), j = Math.floor(w);
+  if (i < 0 || j < 0 || i >= f.n || j >= f.n) return 0;
+  const fx = u - i, fz = w - j;
+  const row = f.n + 1;
+  const k = j * row + i;
+  const a = arr[k], d = arr[k + row + 1];
+  if (fx >= fz) return a + (arr[k + 1] - a) * fx + (d - arr[k + 1]) * fz;
+  return a + (arr[k + row] - a) * fz + (d - arr[k + row]) * fx;
 }
 
 /** Height only; the hot path for line of sight. */

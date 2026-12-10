@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { PAL } from './palette';
 import type { Patch } from '../sim/scenery';
 import type { Building, World } from '../sim/terrain';
+import { drapeGeometry, drapeMaterial } from './drape';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -17,8 +18,8 @@ function geometry(pos: number[]): THREE.BufferGeometry {
 
 const lambert = (color: string) => new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide });
 
-/** Flat patches, one mesh per colour, drawn without depth like the rest of the ground. */
-function addPatches(scene: THREE.Scene, patches: Patch[], colours: readonly string[], order: number) {
+/** Flat patches, one mesh per colour, drawn without depth like the rest of the ground (RUGGED: laid over it). */
+function addPatches(scene: THREE.Scene, world: World, patches: Patch[], colours: readonly string[], order: number) {
   colours.forEach((colour, i) => {
     const pos: number[] = [];
     for (const p of patches) {
@@ -27,7 +28,9 @@ function addPatches(scene: THREE.Scene, patches: Patch[], colours: readonly stri
       for (const [x, z] of [a, b, c, a, c, d]) pos.push(x, 0, z);
     }
     if (!pos.length) return;
-    const mesh = new THREE.Mesh(geometry(pos), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    const mesh = world.heights
+      ? new THREE.Mesh(drapeGeometry(geometry(pos), world), drapeMaterial(colour, order).m)
+      : new THREE.Mesh(geometry(pos), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
     mesh.renderOrder = order;
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -85,7 +88,7 @@ function addSettlements(scene: THREE.Scene, buildings: Building[]) {
   const spires: Placement[] = [];
   const towers: Placement[] = [];
   buildings.forEach((b, i) => {
-    const at = (y: number, sx: number, sy: number, sz: number): Placement => ({ x: b.x, y, z: b.z, turn: -b.rot, sx, sy, sz });
+    const at = (y: number, sx: number, sy: number, sz: number): Placement => ({ x: b.x, y: y + (b.y ?? 0), z: b.z, turn: -b.rot, sx, sy, sz });
     const v = i % 2;
     if (b.kind === 'house') {
       walls[v].push(at(0, b.w, b.h * 0.62, b.l));
@@ -111,8 +114,8 @@ function addSettlements(scene: THREE.Scene, buildings: Building[]) {
 
 export function addSceneryMeshes(scene: THREE.Scene, world: World) {
   const s = world.scenery;
-  addPatches(scene, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
-  addPatches(scene, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
-  addPatches(scene, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
+  addPatches(scene, world, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
+  addPatches(scene, world, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
+  addPatches(scene, world, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
   addSettlements(scene, world.buildings);
 }

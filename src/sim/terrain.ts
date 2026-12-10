@@ -9,7 +9,7 @@
 
 import { DEG, clamp, rng } from './math';
 import { addScenery, type Scenery } from './scenery';
-import { buildRugged, fieldHeight, sampleField, type Heightfield } from './heightfield';
+import { buildRugged, carveStrip, fieldHeight, fieldValue, levelSpot, levelsAlong, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 export type TerrainKind = 'classic' | 'rugged';
 
@@ -57,6 +57,8 @@ export interface Building {
   rot: number;
   kind: BuildingKind;
   friendly: boolean;
+  /** Ground level under it (RUGGED); 0 when left out. */
+  y?: number;
 }
 
 export interface Base {
@@ -204,12 +206,24 @@ export function groundAt(world: World, x: number, z: number): Ground {
   }
   for (const b of world.buildings) {
     if (Math.abs(x - b.x) > 40 || Math.abs(z - b.z) > 40) continue;
-    if (b.h > h && inBuilding(b, x, z)) {
-      h = b.h;
+    const top = (b.y ?? 0) + b.h;
+    if (top > h && inBuilding(b, x, z)) {
+      h = top;
       slope = 0;
     }
   }
   return { h, slope };
+}
+
+/**
+ * Open, gently sloping country: somewhere to park a vehicle, build a house or plough a field.
+ * CLASSIC: anywhere off the hills. RUGGED: off the mountains and not too steep.
+ */
+export function onLowland(world: World, x: number, z: number): boolean {
+  const f = world.heights;
+  if (!f) return terrainHeight(world, x, z) <= 0;
+  const s = sampleField(f, x, z);
+  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14;
 }
 
 export function baseAt(world: World, x: number, z: number): Base | undefined {
@@ -341,24 +355,37 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   if (terrain === 'rugged') {
     hills.length = 0;
     grid.clear();
-    heights = buildRugged(seed, SECTOR, 1200, {
-      strips: [
-        ...rivers.map((r) => ({ pts: r.pts, flat: r.width / 2 + 110, ramp: 650 })),
-        ...roads.map((r) => ({ pts: r.pts, flat: r.width / 2 + 90, ramp: 520 })),
-      ],
+    const f = buildRugged(seed, SECTOR, 1200, {
+      strips: rivers.map((r) => ({ pts: r.pts, flat: r.width / 2 + 110, ramp: 650 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 450 : 800, ramp: 700 })),
     });
+    heights = f;
+    // roads join the same places as on CLASSIC, but the way a road builder would: along the
+    // valleys and over the passes, on an even bed cut into the slopes
+    for (const r of roads) r.pts = routeRoad(f, r.pts[0], r.pts[r.pts.length - 1]);
+    for (const r of roads) carveStrip(f, r.pts, smoothLevels(levelsAlong(f, r.pts), 6), r.width / 2 + 6, 90);
+    // rivers in a smoothed bed a little below their banks
+    for (const r of rivers) {
+      // the lowest ground nearby along its course, smoothed, so it never rides over a swell
+      const raw = levelsAlong(f, r.pts);
+      const low = raw.map((_, i) => Math.min(...raw.slice(Math.max(0, i - 3), i + 4)));
+      carveStrip(f, r.pts, smoothLevels(low, 3).map((v) => Math.max(0, v - 2.5)), r.width / 2 + 25, 170);
+    }
+    // each base on a level pad
+    for (const b of bases) levelSpot(f, b.x, b.z, Math.hypot(b.w, b.l) / 2 + 40, 260, fieldHeight(f, b.x, b.z));
+    updateRise(f);
   }
-  const sloped = (x: number, z: number) => heights !== null && fieldHeight(heights, x, z) > 0;
 
-  // Fields (on RUGGED, only where the ground is level all over)
+  // enough of a world for onLowland before the rest exists
+  const relief = { heights, hills, grid } as World;
+  // Fields (on RUGGED, only on open country)
   const fields: Field[] = [];
   for (let i = 0; i < 60; i++) {
     const cx = (rand() - 0.5) * SECTOR;
     const cz = (rand() - 0.5) * SECTOR;
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
     const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
-    if (heights && fieldCorners(f).some(([x, z]) => sloped(x, z))) continue;
+    if (heights && fieldCorners(f).some(([x, z]) => !onLowland(relief, x, z))) continue;
     fields.push(f);
   }
 
@@ -372,11 +399,23 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     for (let i = 0; i < n; i++) {
       const x = cx + (rand() - 0.5) * 90;
       const z = cz + (rand() - 0.5) * 90;
-      if (groundAt(world, x, z).h > 0) continue;
+      if (heights ? !onLowland(world, x, z) || groundAt(world, x, z).h > terrainHeight(world, x, z) : groundAt(world, x, z).h > 0) continue;
       buildings.push({ x, z, w: 10 + rand() * 8, l: 8 + rand() * 6, h: 5 + rand() * 3, rot: rand() * Math.PI, kind: 'house', friendly: true });
     }
   }
   world.scenery = addScenery(world);
+  // RUGGED: every building stands at the lowest ground under its walls
+  if (heights) {
+    for (const b of buildings) {
+      const c = Math.cos(b.rot), s = Math.sin(b.rot);
+      let y = terrainHeight(world, b.x, b.z);
+      for (const [a, d] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const px = (a * b.w) / 2, pz = (d * b.l) / 2;
+        y = Math.min(y, terrainHeight(world, b.x + px * c - pz * s, b.z + px * s + pz * c));
+      }
+      b.y = y;
+    }
+  }
   return world;
 }
 

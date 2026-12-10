@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { generateWorld, gridRef, groundAt, hillHeight, makeHill, terrainHeight, HALF } from './terrain';
+import { generateWorld, gridRef, groundAt, hillHeight, makeHill, onLowland, terrainHeight, HALF } from './terrain';
+import { fieldValue } from './heightfield';
 
 describe('pyramid hills', () => {
   it('peak at the centre, zero on the base edge and outside', () => {
@@ -42,42 +43,76 @@ describe('generated world', () => {
 describe('rugged terrain', () => {
   const classic = generateWorld(1986);
   const rugged = generateWorld(1986, 'rugged');
+  const inside = ([x, z]: [number, number]) => Math.abs(x) < HALF - 1500 && Math.abs(z) < HALF - 1500;
 
   it('leaves CLASSIC as it was: pyramid hills, no height grid', () => {
     expect(classic.heights ?? null).toBeNull();
     expect(classic.hills.length).toBeGreaterThan(50);
   });
 
-  it('is the same for the same seed and keeps the rivers, roads and bases of CLASSIC', () => {
+  it('is the same for the same seed; same rivers and bases as CLASSIC, roads joining the same places', () => {
     const again = generateWorld(1986, 'rugged');
     expect(Array.from(again.heights!.h)).toEqual(Array.from(rugged.heights!.h));
+    expect(again.roads).toEqual(rugged.roads);
     expect(rugged.hills.length).toBe(0);
     expect(rugged.rivers).toEqual(classic.rivers);
-    expect(rugged.roads).toEqual(classic.roads);
     expect(rugged.bases).toEqual(classic.bases);
+    rugged.roads.forEach((r, i) => {
+      const c = classic.roads[i].pts;
+      expect(r.pts[0]).toEqual(c[0]);
+      expect(r.pts[r.pts.length - 1]).toEqual(c[c.length - 1]);
+    });
   });
 
-  it('has real mountains: ranges over a good part of the sector, peaks of several hundred metres', () => {
+  it('has mountain ranges over a good part of the sector, and rolling country between them', () => {
     const f = rugged.heights!;
-    let up = 0, tot = 0, max = 0;
+    let up = 0, tot = 0, max = 0, swell = 0;
     for (let x = -HALF; x < HALF; x += 200) {
       for (let z = -HALF; z < HALF; z += 200) {
-        const h = terrainHeight(rugged, x, z);
+        const r = fieldValue(f, f.rise, x, z);
         tot++;
-        if (h > 0) up++;
-        max = Math.max(max, h);
+        if (r > 15) up++;
+        else swell = Math.max(swell, terrainHeight(rugged, x, z));
+        max = Math.max(max, r);
       }
     }
     expect(up / tot).toBeGreaterThan(0.25);
     expect(up / tot).toBeLessThan(0.7);
     expect(max).toBeGreaterThan(400);
-    expect(f.cell).toBe(100);
+    // the open country is not dead level
+    expect(swell).toBeGreaterThan(15);
   });
 
-  it('keeps bases, rivers and roads on level ground', () => {
-    for (const b of rugged.bases) expect(groundAt(rugged, b.x, b.z).h).toBe(0);
-    for (const s of [...rugged.rivers, ...rugged.roads]) {
-      for (const [x, z] of s.pts) expect(terrainHeight(rugged, x, z)).toBe(0);
+  it('levels each base pad', () => {
+    for (const b of rugged.bases) {
+      const mid = terrainHeight(rugged, b.x, b.z);
+      for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        expect(terrainHeight(rugged, b.x + (dx * b.w) / 2, b.z + (dz * b.l) / 2)).toBeCloseTo(mid, 0);
+      }
+      expect(groundAt(rugged, b.x, b.z).slope).toBeLessThan(0.02);
+    }
+  });
+
+  it('routes roads along gentle grades, and keeps the rivers below their banks', () => {
+    for (const r of rugged.roads) {
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        if (!inside(r.pts[i])) continue;
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+        const grade = Math.abs(terrainHeight(rugged, bx, bz) - terrainHeight(rugged, ax, az)) / Math.hypot(bx - ax, bz - az);
+        expect(grade).toBeLessThan(0.15);
+      }
+    }
+    for (const r of rugged.rivers) {
+      for (let i = 1; i < r.pts.length - 1; i++) {
+        if (!inside(r.pts[i])) continue;
+        const [x, z] = r.pts[i];
+        const [px, pz] = r.pts[i - 1];
+        const len = Math.hypot(x - px, z - pz);
+        const nx = -(z - pz) / len, nz = (x - px) / len;
+        const bed = terrainHeight(rugged, x, z);
+        expect(bed).toBeLessThanOrEqual(terrainHeight(rugged, x + nx * 400, z + nz * 400) + 1);
+        expect(bed).toBeLessThanOrEqual(terrainHeight(rugged, x - nx * 400, z - nz * 400) + 1);
+      }
     }
   });
 
@@ -86,7 +121,7 @@ describe('rugged terrain', () => {
     const row = f.n + 1;
     // find a raised cell
     let k = 0;
-    while (f.h[k] < 100) k++;
+    while (f.rise[k] < 100) k++;
     const i = k % row, j = Math.floor(k / row);
     const x = f.x0 + i * f.cell, z = f.z0 + j * f.cell;
     expect(terrainHeight(rugged, x + 1e-6, z + 1e-6)).toBeCloseTo(f.h[k], 3);
@@ -96,7 +131,15 @@ describe('rugged terrain', () => {
     expect(groundAt(rugged, x + 30, z + 10).slope).toBeGreaterThan(0);
   });
 
-  it('puts fields only on level ground', () => {
-    for (const fl of rugged.fields) expect(terrainHeight(rugged, fl.cx, fl.cz)).toBe(0);
+  it('puts fields on open country and stands buildings on the ground', () => {
+    expect(rugged.fields.length).toBeGreaterThan(5);
+    for (const fl of rugged.fields) expect(onLowland(rugged, fl.cx, fl.cz)).toBe(true);
+    for (const b of rugged.buildings) {
+      const under = terrainHeight(rugged, b.x, b.z);
+      expect(b.y).toBeLessThanOrEqual(under + 1e-6);
+      expect(b.y).toBeGreaterThan(under - 6);
+      // the roof is solid at its height
+      expect(groundAt(rugged, b.x, b.z).h).toBeCloseTo(b.y! + b.h, 3);
+    }
   });
 });

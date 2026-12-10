@@ -1,7 +1,7 @@
 // Ground units: what they are, how tough they are, and where they stand in the sector.
 // Placement is seeded, so the same seed always gives the same targets.
 
-import { HALF, terrainHeight, type World } from './terrain';
+import { HALF, onLowland, terrainHeight, type World } from './terrain';
 import { rng } from './math';
 
 /** How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires. */
@@ -118,10 +118,10 @@ const THEMES: { label: string; kinds: UnitKind[] }[] = [
   { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'sa9', 's60'] },
 ];
 
-/** Flat enough to park on: no hill under the spot or close around it. */
+/** Flat enough to park on: open country under the spot and close around it. */
 function flat(world: World, x: number, z: number, r: number): boolean {
   for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-    if (terrainHeight(world, x + dx, z + dz) > 0) return false;
+    if (!onLowland(world, x + dx, z + dz)) return false;
   }
   return true;
 }
@@ -153,7 +153,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       const r = 25 + rand() * 70;
       const ux = x + Math.sin(a) * r;
       const uz = z - Math.cos(a) * r;
-      units.push({ id: units.length, kind, x: ux, y: 0, z: uz, heading: facing + (rand() - 0.5) * 0.8, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: group.id });
+      units.push({ id: units.length, kind, x: ux, y: terrainHeight(world, ux, uz), z: uz, heading: facing + (rand() - 0.5) * 0.8, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: group.id });
     });
   }
   // Hinds wait in the open some way off two of the far groups; if a group is too near our
@@ -169,7 +169,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       // well clear of our bases, so they don't come for you before you are airborne
       if (world.bases.some((b) => b.friendly && Math.hypot(x - b.x, z - b.z) < (b.forward ? 3000 : 5000))) continue;
       units.push({
-        id: units.length, kind: 'hind', x, y: 15, z, heading: a + Math.PI, hp: UNIT_TYPES.hind.hp, alive: true, enemy: true, group: g.id,
+        id: units.length, kind: 'hind', x, y: terrainHeight(world, x, z) + 15, z, heading: a + Math.PI, hp: UNIT_TYPES.hind.hp, alive: true, enemy: true, group: g.id,
         air: { vx: 0, vy: 0, vz: 0, mode: 'wait', modeTime: 0, gunCool: 0, falling: false },
       });
       hinds++;
@@ -180,7 +180,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   world.bases.forEach((b, i) => {
     if (!b.friendly) return;
     units.push({
-      id: units.length, kind: 'vulcan', x: b.x + b.w / 2 - 12, y: 0, z: b.z - b.l / 2 + 12, heading: 0,
+      id: units.length, kind: 'vulcan', x: b.x + b.w / 2 - 12, y: terrainHeight(world, b.x + b.w / 2 - 12, b.z - b.l / 2 + 12), z: b.z - b.l / 2 + 12, heading: 0,
       hp: UNIT_TYPES.vulcan.hp, alive: true, enemy: false, group: -1, base: i,
     });
   });

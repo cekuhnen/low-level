@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { generateWorld, makeHill, terrainHeight, type World } from './terrain';
+import { generateWorld, makeHill, onLowland, terrainHeight, type World } from './terrain';
 import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 
 const DT = 1 / 60;
@@ -460,13 +460,17 @@ describe('chain gun dispersion', () => {
 });
 
 describe('rugged terrain and the enemy', () => {
-  it('parks every unit on level ground, and mountains block the view between some of them', () => {
+  it('parks every unit on the ground in open country, and mountains block the view between some of them', () => {
     const world = generateWorld(1986, 'rugged');
     const c = createCombat(world, 3);
-    for (const u of c.units) expect(terrainHeight(world, u.x, u.z)).toBe(0);
+    for (const u of c.units) {
+      if (u.kind === 'hind') expect(u.y).toBeCloseTo(terrainHeight(world, u.x, u.z) + 15, 5);
+      else expect(u.y).toBeCloseTo(terrainHeight(world, u.x, u.z), 5);
+      expect(onLowland(world, u.x, u.z)).toBe(true);
+    }
     // looking 20 m up from the home base toward every unit, at least one is behind a mountain
-    const eye: [number, number, number] = [world.home.x, 20, world.home.z];
-    const hidden = c.units.filter((u) => !lineOfSight(world, eye, [u.x, 2, u.z]));
+    const eye: [number, number, number] = [world.home.x, terrainHeight(world, world.home.x, world.home.z) + 20, world.home.z];
+    const hidden = c.units.filter((u) => !lineOfSight(world, eye, [u.x, u.y + 2, u.z]));
     expect(hidden.length).toBeGreaterThan(0);
   });
 });
