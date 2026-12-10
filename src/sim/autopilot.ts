@@ -62,23 +62,29 @@ export function hoverControls(hold: HoverHold, h: Heli, s: FlightSettings, dt: n
   const floor = h.y - h.agl + HOVER_MIN_AGL;
   const target = Math.max(hold.altitude, floor);
   const vyWant = clamp(0.5 * (target - h.y), -600 * FPM, 1000 * FPM);
-  let collective: number;
+  const collective = collectiveForClimb(vyWant, hold, h, s, dt);
+  if (!hold.settled && Math.hypot(g.fwd, g.right) < HOVER_SPEED && Math.abs(h.vy) < 0.5) hold.settled = true;
+  return { stickX, stickY, collective };
+}
+
+/**
+ * The collective movement this step that brings the climb rate to `vyWant` (m/s). Realistic
+ * keeps a learnt trim in `state.trimLever`.
+ */
+export function collectiveForClimb(vyWant: number, state: { trimLever: number }, h: Heli, s: FlightSettings, dt: number): number {
   if (s.realisticFlight) {
     // the lever's lag behind the stick makes a pure nudge overshoot, so set a lever position:
     // a learnt trim plus a share of the climb-rate error
     const err = vyWant - h.vy;
-    hold.trimLever = clamp(hold.trimLever + 0.012 * err * dt, 0, 1);
-    const lever = clamp(hold.trimLever + 0.03 * err, 0, 1);
-    collective = clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
-  } else {
-    // Easy: the lever sets the climb rate, so go straight to the lever for the wanted climb
-    const hoverColl = (massKg(h) * G) / (THRUST_MAX * EASY_LIFT);
-    const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl);
-    const lever = clamp(hoverColl + vyWant / perLever, 0, 1);
-    collective = clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
+    state.trimLever = clamp(state.trimLever + 0.012 * err * dt, 0, 1);
+    const lever = clamp(state.trimLever + 0.03 * err, 0, 1);
+    return clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
   }
-  if (!hold.settled && Math.hypot(g.fwd, g.right) < HOVER_SPEED && Math.abs(h.vy) < 0.5) hold.settled = true;
-  return { stickX, stickY, collective };
+  // Easy: the lever sets the climb rate, so go straight to the lever for the wanted climb
+  const hoverColl = (massKg(h) * G) / (THRUST_MAX * EASY_LIFT);
+  const perLever = EASY_MAX_CLIMB / Math.max(0.05, 1 - hoverColl);
+  const lever = clamp(hoverColl + vyWant / perLever, 0, 1);
+  return clamp(lever - h.lever, -0.8 * dt, 0.8 * dt);
 }
 
 /** Ground speed in knots, for the radio. */

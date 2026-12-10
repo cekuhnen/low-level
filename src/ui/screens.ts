@@ -85,7 +85,8 @@ const KEYS: [string, string][] = [
   ['ARROWS', 'CYCLIC: PITCH AND ROLL'],
   ['W / S', 'COLLECTIVE UP / DOWN'],
   ['SHIFT', 'WITH W OR S: FAST'],
-  ['A D X  Z', 'TAIL L / R / STOP, Z HOVER'],
+  ['A D X', 'TAIL ROTOR LEFT / RIGHT / STOP'],
+  ['Z   L', 'HOVER HOLD / HEIGHT HOLD'],
   ['1  2', 'PORT / STARBOARD ENGINE'],
   ['3', 'ROTOR ENGAGE / DISENGAGE'],
   ['SPACE', 'LOCK TARGET / FIRE'],
@@ -118,10 +119,10 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text('LOW LEVEL - PAUSED', 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
   KEYS.forEach(([k, d], i) => {
-    g.text(k, 30, 26 + i * 8.5, PAL.darkRed);
-    g.text(d, 110, 26 + i * 8.5, PAL.black);
+    g.text(k, 30, 26 + i * 8, PAL.darkRed);
+    g.text(d, 110, 26 + i * 8, PAL.black);
   });
-  const y = Math.round(26 + KEYS.length * 8.5 + 3);
+  const y = Math.round(26 + KEYS.length * 8 + 3);
   g.rect(28, y - 2, 264, 1, PAL.grey);
   g.text(`F  FLIGHT: ${p.realisticFlight ? 'REALISTIC' : 'EASY'}`, 30, y + 1, PAL.blue);
   g.text(`G  LANDING: ${p.realisticLanding ? 'REALISTIC' : 'EASY'}`, 30, y + 9, PAL.blue);

@@ -18,8 +18,10 @@ import { objectiveDone, type Mission } from '../sim/mission';
 import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
-import { SKILL } from '../sim/enemy';
+import { masked, SKILL } from '../sim/enemy';
 import { groundKt, hoverControls, startHover, type HoverHold } from '../sim/autopilot';
+import { heightHoldCollective, nudgeHeightHold, startHeightHold, terrainWarning, type HeightHold } from '../sim/terrainfollow';
+import { FT } from '../sim/math';
 import { createDamage } from '../sim/damage';
 import {
   answerChallenge, challengeDue, createClearance, forgetDistant, rearm, reinforce, repair, REARM_MINUTES, REPAIR_MINUTES,
@@ -177,6 +179,7 @@ export class Game {
     this.combat.skill = SKILL[this.mission.line];
     this.combat.night = this.night;
     this.hover = null;
+    this.heightHold = null;
     this.view.combat.setUnits(this.combat.units);
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
@@ -267,6 +270,7 @@ export class Game {
           else if (code === 'KeyE') this.look = 1;
           else if (code === 'KeyR') this.look = 0;
           else if (code === 'KeyZ') this.toggleHover();
+          else if (code === 'KeyL') this.toggleHeightHold();
           else if (code === 'Equal') this.mapZoom = Math.max(0, this.mapZoom - 1);
           else if (code === 'Minus') this.mapZoom = Math.min(MAP_SCALES.length - 1, this.mapZoom + 1);
           else if (code === 'KeyN') {
@@ -370,7 +374,7 @@ export class Game {
       }
     }
     this.sound.update(this.heli);
-    this.sound.warning(this.mode === 'flying' && this.warnings().missile);
+    this.sound.warning(this.mode === 'flying' && (this.warnings().missile || terrainWarning(this.world, this.heli)));
   }
 
   private controls(edges: string[]) {
@@ -393,6 +397,19 @@ export class Game {
       // a tap on W or S always moves the lever at least a little
       if (code === 'KeyW') c.collective = Math.max(c.collective, COLLECTIVE_TAP);
       if (code === 'KeyS') c.collective = Math.min(c.collective, -COLLECTIVE_TAP);
+    }
+    if (this.heightHold) {
+      const h = this.heli;
+      if (h.onGround || !h.rotorEngaged || h.crashed) {
+        this.heightHold = null;
+        this.radio('HEIGHT HOLD OFF');
+      } else {
+        // W and S set the height: a tap moves it 10 ft, holding the key runs it up or down
+        const tap = edges.filter((e) => e === 'KeyW').length - edges.filter((e) => e === 'KeyS').length;
+        const run = (i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0);
+        nudgeHeightHold(this.heightHold, tap * 10 * FT + run * 12 * STEP);
+        c.collective = heightHoldCollective(this.heightHold, this.world, h, this.settings, STEP);
+      }
     }
     if (this.hover) {
       // the pilot takes over by touching the cyclic or the collective
@@ -419,9 +436,28 @@ export class Game {
       this.radio('HOVER HOLD NEEDS THE AIRCRAFT IN THE AIR');
     } else {
       this.hover = startHover(h);
+      this.heightHold = null;
       this.radio(groundKt(h) < 3 ? 'HOVER HOLD ON' : 'HOVER HOLD: SLOWING TO A HOVER');
     }
   }
+
+  /** L: hold a height above the ground, following the terrain; W and S set it. */
+  private toggleHeightHold() {
+    const h = this.heli;
+    if (this.heightHold) {
+      this.heightHold = null;
+      this.radio('HEIGHT HOLD OFF. YOU HAVE THE COLLECTIVE');
+    } else if (h.onGround || !h.rotorEngaged || h.crashed) {
+      this.radio('HEIGHT HOLD NEEDS THE AIRCRAFT IN THE AIR');
+    } else {
+      this.heightHold = startHeightHold(h);
+      this.hover = null;
+      this.radio(`HEIGHT HOLD ${Math.round(this.heightHold.agl / FT)} FT. W S SET HEIGHT`);
+    }
+  }
+
+  /** Terrain-following height hold, while engaged (L). */
+  private heightHold: HeightHold | null = null;
 
   private pendingEdges: string[] = [];
   /** Hover hold autopilot, while engaged (Z). */
@@ -594,7 +630,7 @@ export class Game {
     let ir = missile;
     c.units.forEach((u, i) => {
       const t = THREATS[u.kind];
-      if (!u.alive || !t || !c.threats[i].seen || c.threats[i].track <= 0) return;
+      if (!u.alive || u.post || !t || !c.threats[i].seen || c.threats[i].track <= 0) return;
       if (t.track === 'radar') radar = true;
       if (t.weapon === 'sam') ir = true;
     });
@@ -675,6 +711,9 @@ export class Game {
       hudView: hud,
       night: this.night,
       hoverHold: this.hover ? (this.hover.settled ? 'hold' : 'braking') : null,
+      heightHold: this.heightHold ? this.heightHold.agl : null,
+      masked: masked(this.combat, h),
+      pullUp: terrainWarning(this.world, h),
       troops: this.crtMode === 'map' ? troopsFrom(this.combat.units) : [],
       damage: this.combat.damage.systems,
       threats: threatPicture(this.combat, h),

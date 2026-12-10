@@ -466,7 +466,8 @@ describe('rugged terrain and the enemy', () => {
     for (const u of c.units) {
       if (u.kind === 'hind') expect(u.y).toBeCloseTo(terrainHeight(world, u.x, u.z) + 15, 5);
       else expect(u.y).toBeCloseTo(terrainHeight(world, u.x, u.z), 5);
-      expect(onLowland(world, u.x, u.z)).toBe(true);
+      // observation posts sit on summits; everyone else in open country
+      if (!u.post) expect(onLowland(world, u.x, u.z)).toBe(true);
     }
     // looking 20 m up from the home base toward every unit, at least one is behind a mountain
     const eye: [number, number, number] = [world.home.x, terrainHeight(world, world.home.x, world.home.z) + 20, world.home.z];

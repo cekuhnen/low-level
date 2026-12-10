@@ -89,9 +89,9 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   };
 }
 
-/** An objective is achieved once three quarters of its group's ground units are destroyed. */
+/** An objective is achieved once three quarters of its group's ground units are destroyed (observation posts aside). */
 export function objectiveDone(c: Combat, group: number): boolean {
-  const units = c.units.filter((u) => u.group === group && !u.air);
+  const units = c.units.filter((u) => u.group === group && !u.air && !u.post);
   if (units.length === 0) return false;
   return units.filter((u) => !u.alive).length / units.length >= 0.75;
 }

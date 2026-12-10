@@ -17,12 +17,16 @@
 // Most burst a little short, so you see them ahead of you, and their splinters carry onward.
 // Hinds wait until they see you, charge, fire forward, overshoot and come round again.
 // The enemy line (SKILL) scales tracking, aim, reload, eyesight and missile agility.
+// RUGGED: low among the trees they see you at half the range. Observation posts on the
+// summits do not fight; one that watches you for a few seconds puts its group on the alert,
+// and an alerted group tracks you twice as fast for a while. You are MASKED when no enemy
+// within 6 km has a line of sight to you (or ground clutter hides you from it).
 
 import type { Combat, Vec3 } from './combat';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, KT } from './math';
-import { terrainHeight, type World } from './terrain';
+import { inTreeCover, terrainHeight, type World } from './terrain';
 import { THREATS, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
 
@@ -50,6 +54,17 @@ export const SKILL: Record<1 | 2 | 3, Skill> = {
 };
 
 export const VISUAL_RANGE = 2500;
+/** Low among the trees, enemy eyes reach this share of the usual range. */
+export const TREE_COVER = 0.5;
+/** Observation posts have field glasses. */
+const POST_EYES = 1.5;
+/** Seconds a post watches you before it reports, and how long its group stays on the alert. */
+export const POST_REPORT = 3;
+export const ALERT_TIME = 90;
+/** An alerted group tracks this much faster. */
+const ALERT_TRACK = 2;
+/** Enemies further off than this do not count against MASKED, metres. */
+export const MASK_RANGE = 6000;
 /** By night the eye reaches 1 km instead of 2.5 (PLAN.md section 6). */
 export const NIGHT_EYES = 0.4;
 const CLUTTER_AGL = 12;
@@ -171,6 +186,17 @@ export function visualRange(c: Combat, h: Heli): number {
   return VISUAL_RANGE * vis * c.skill.sight * (c.night ? NIGHT_EYES : 1);
 }
 
+/** No enemy within MASK_RANGE has a line of sight to you, or ground clutter hides you from all that do. */
+export function masked(c: Combat, h: Heli): boolean {
+  for (const u of c.units) {
+    if (!u.alive || !u.enemy || !c.los[u.id]) continue;
+    const d = Math.hypot(u.x - h.x, u.y - h.y, u.z - h.z);
+    if (d > MASK_RANGE || (h.agl < CLUTTER_AGL && d > CLUTTER_RANGE)) continue;
+    return false;
+  }
+  return true;
+}
+
 function canSee(c: Combat, h: Heli, u: Unit, dist: number, range: number): boolean {
   if (!c.los[u.id] || dist > range) return false;
   return !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
@@ -179,7 +205,7 @@ function canSee(c: Combat, h: Heli, u: Unit, dist: number, range: number): boole
 export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realistic = false) {
   const hc = heliCentre(h);
   const hv: Vec3 = [h.vx, h.vy, h.vz];
-  const range = visualRange(c, h);
+  const range = visualRange(c, h) * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1);
   const kt = Math.hypot(h.vx, h.vz) / KT;
   const radarBlocked = c.time < c.chaffUntil || (c.radarJam && jammerWorks(c));
   const alive = !h.crashed;
@@ -188,6 +214,10 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     const st = c.threats[u.id];
     if (u.air) {
       stepHind(c, h, world, u, st, dt);
+      continue;
+    }
+    if (u.post) {
+      stepPost(c, h, u, st, hc, range, alive, dt);
       continue;
     }
     const t = THREATS[u.kind];
@@ -203,7 +233,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
     const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
     const dist = len(sub(hc, uc));
     st.seen = alive && canSee(c, h, u, dist, t.reach && !radarBlocked ? range * t.reach : range);
-    const rate = t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1;
+    const rate = (t.track === 'radar' ? (radarBlocked ? 0.6 : 1.4) : 1) * ((c.alerted[u.group] ?? -99) > c.time ? ALERT_TRACK : 1);
     st.track = st.seen ? st.track + rate * dt : Math.max(0, st.track - 2 * dt);
     st.cool -= dt;
     if (st.seen && st.track >= t.trackTime * c.skill.track && dist < t.range && st.cool <= 0 && st.ammo > 0) {
@@ -442,6 +472,24 @@ export function decoyMissiles(c: Combat) {
   for (const m of c.enemyMissiles) if (!m.decoyed && c.rand() < FLARE_DECOY[m.seeker]) m.decoyed = true;
 }
 
+/** An observation post: watches, and after a few seconds of you puts its group on the alert. */
+function stepPost(c: Combat, h: Heli, u: Unit, st: ThreatState, hc: Vec3, range: number, alive: boolean, dt: number) {
+  if (!u.alive) {
+    st.seen = false;
+    return;
+  }
+  const uc: Vec3 = [u.x, u.y + UNIT_TYPES[u.kind].height + 1, u.z];
+  const dist = len(sub(hc, uc));
+  st.seen = alive && canSee(c, h, u, dist, range * POST_EYES);
+  st.track = st.seen ? st.track + dt : Math.max(0, st.track - dt);
+  if (st.track < POST_REPORT * c.skill.track) return;
+  if ((c.alerted[u.group] ?? -99) <= c.time && c.time - c.alertAt > 2) {
+    c.alert = `SPOTTED BY OBSERVATION POST ${clockBearing(h, u.x, u.z)}`;
+    c.alertAt = c.time;
+  }
+  c.alerted[u.group] = c.time + ALERT_TIME;
+}
+
 function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt: number) {
   const a = u.air!;
   if (!u.alive) {
@@ -469,7 +517,7 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
     a.homeZ = u.z;
   }
   // same sight rules as the ground crews, from higher up: low and slow near the ground hides you
-  const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES);
+  const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1));
   st.seen = !h.crashed && c.los[u.id] && dist < sight && !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
   // near one of our bases you are under its air defence: the Hind turns back
   const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(h.x - b.x, h.z - b.z) < BASE_COVER);

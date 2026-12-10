@@ -23,6 +23,8 @@ export interface Heightfield {
   low: Float32Array;
   /** How far each vertex stands above the lowland: 0 on open country, large on mountains. */
   rise: Float32Array;
+  /** Woodland, one byte per cell (n x n, row by row along x): 1 where trees stand. */
+  forest?: Uint8Array;
 }
 
 /** Cell size of the grid. Big enough that the facets read as facets. */
@@ -264,6 +266,39 @@ export function smoothLevels(v: number[], half: number): number[] {
     }
     return sum / n;
   });
+}
+
+// ------------------------------------------------------------------------- forest
+
+/**
+ * Woods on the lowland and the lower slopes, in patches a few hundred metres to a couple of
+ * kilometres across, kept off steep ground and clear of rivers, roads and bases.
+ */
+export function buildForest(f: Heightfield, seed: number, clear: Clearance): Uint8Array {
+  const out = new Uint8Array(f.n * f.n);
+  const wood = valueNoise(seed * 37 + 4);
+  for (let j = 0; j < f.n; j++) {
+    for (let i = 0; i < f.n; i++) {
+      const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
+      const r = fieldValue(f, f.rise, x, z);
+      if (r > 220) continue;
+      const s = sampleField(f, x, z);
+      if (Math.hypot(s.gx, s.gz) > 0.5) continue;
+      // thinner up the slopes
+      if (fbm(wood, x / 1300, z / 1300, 3) < 0.64 + r / 1500) continue;
+      if (clearanceMask(clear, x, z) < 1) continue;
+      out[j * f.n + i] = 1;
+    }
+  }
+  return out;
+}
+
+/** Is (x, z) in a wooded cell? */
+export function inForest(f: Heightfield, x: number, z: number): boolean {
+  if (!f.forest) return false;
+  const i = Math.floor((x - f.x0) / f.cell), j = Math.floor((z - f.z0) / f.cell);
+  if (i < 0 || j < 0 || i >= f.n || j >= f.n) return false;
+  return f.forest[j * f.n + i] === 1;
 }
 
 // ------------------------------------------------------------------------- roads

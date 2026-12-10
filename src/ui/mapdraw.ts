@@ -40,6 +40,31 @@ interface ReliefRun {
 }
 
 const reliefCache = new WeakMap<World, ReliefRun[]>();
+const forestCache = new WeakMap<World, ReliefRun[]>();
+const FOREST_MAP = '#1e6a24';
+
+/** Wooded cells as runs along each row, worked out once per world. */
+function forestRuns(world: World): ReliefRun[] {
+  const cached = forestCache.get(world);
+  if (cached) return cached;
+  const f = world.heights!;
+  const runs: ReliefRun[] = [];
+  if (f.forest) {
+    for (let j = 0; j < f.n; j++) {
+      let start = -1;
+      for (let i = 0; i <= f.n; i++) {
+        const on = i < f.n && f.forest[j * f.n + i] === 1;
+        if (on && start < 0) start = i;
+        if (!on && start >= 0) {
+          runs.push({ x: f.x0 + start * f.cell, z: f.z0 + j * f.cell, w: (i - start) * f.cell, l: f.cell, band: 0 });
+          start = -1;
+        }
+      }
+    }
+  }
+  forestCache.set(world, runs);
+  return runs;
+}
 
 /** The height grid as runs of same-band cells along each row, worked out once per world. */
 function reliefRuns(world: World): ReliefRun[] {
@@ -69,16 +94,21 @@ function reliefRuns(world: World): ReliefRun[] {
   return runs;
 }
 
-function drawRelief(g: Gfx, world: World, v: MapView) {
+function drawRuns(g: Gfx, v: MapView, runs: ReliefRun[], colour: (r: ReliefRun) => string) {
   const [vx1, vz1] = toWorld(v, v.x, v.y);
   const [vx2, vz2] = toWorld(v, v.x + v.w, v.y + v.h);
-  for (const r of reliefRuns(world)) {
+  for (const r of runs) {
     if (r.x > vx2 || r.x + r.w < vx1 || r.z > vz2 || r.z + r.l < vz1) continue;
     const [x1, y1] = toScreen(v, r.x, r.z);
     const [x2, y2] = toScreen(v, r.x + r.w, r.z + r.l);
     // a hair of overlap so neighbouring rows leave no seams
-    g.rect(x1, y1, x2 - x1 + 0.3, y2 - y1 + 0.3, RELIEF_COLS[r.band]);
+    g.rect(x1, y1, x2 - x1 + 0.3, y2 - y1 + 0.3, colour(r));
   }
+}
+
+function drawRelief(g: Gfx, world: World, v: MapView) {
+  drawRuns(g, v, reliefRuns(world), (r) => RELIEF_COLS[r.band]);
+  drawRuns(g, v, forestRuns(world), () => FOREST_MAP);
 }
 
 export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
@@ -162,7 +192,8 @@ export function troopsFrom(units: Unit[]): MapTroop[] {
   const out: MapTroop[] = [];
   const groups = new Map<number, Unit[]>();
   for (const u of units) {
-    if (!u.alive || u.air || !SYMBOL_OF[u.kind]) continue;
+    // observation posts are hidden: intelligence does not know where they are
+    if (!u.alive || u.air || u.post || !SYMBOL_OF[u.kind]) continue;
     if (!u.enemy) {
       out.push({ x: u.x, z: u.z, symbols: [SYMBOL_OF[u.kind]!], friendly: true });
       continue;

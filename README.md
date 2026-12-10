@@ -26,6 +26,7 @@ Press **P** in flight to pause and see the controls.
 | W / S | Collective up / down (with Shift: fast) |
 | A / D / X | Tail rotor left / right / stop |
 | Z | Hover hold |
+| L | Height hold: follows the terrain; W / S set the height |
 | 1, 2 | Port / starboard engine |
 | 3 | Rotor engage / disengage |
 | Space | Lock target / fire |

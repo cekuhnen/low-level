@@ -171,6 +171,8 @@ export interface Combat {
   alertAt: number;
   /** Last "TRIPLE A" call. */
   aaaCallAt: number;
+  /** Per group: until when it is on the alert after an observation post saw you (combat time). */
+  alerted: number[];
   /** Set when damage brings the craft down: the crash reason. */
   downed: string | null;
 }
@@ -367,6 +369,7 @@ export function createCombat(world: World, seed: number): Combat {
     alert: '',
     alertAt: -99,
     aaaCallAt: -99,
+    alerted: groups.map(() => -99),
     downed: null,
   };
 }
@@ -985,7 +988,8 @@ export function threatPicture(c: Combat, h: Heli): Blip[] {
     return { bearing: Math.atan2(Math.sin(b), Math.cos(b)), dist: Math.hypot(x - h.x, z - h.z) };
   };
   c.units.forEach((u, i) => {
-    if (!u.alive) return;
+    // an observation post only watches: nothing for the warning receiver to pick up
+    if (!u.alive || u.post) return;
     const t = c.threats[i];
     if (u.air) {
       // the radar warning receiver picks up a Hind once it is up and about, or close

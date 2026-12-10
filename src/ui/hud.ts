@@ -167,6 +167,10 @@ function drawFlightSymbols(g: Gfx, s: CockpitState, f: HudFrame) {
   const sign = fpm > 50 ? '+' : fpm < -50 ? '-' : ' ';
   hudText(g, `${sign}${Math.abs(Math.round(fpm / 10) * 10)}`, ax + 35, f.cy + 17, Math.abs(fpm) > 1500 ? WARN : HUD, 'small', 'right');
   hudText(g, 'FPM', ax + 35, f.cy + 24, HUD, 'small', 'right');
+  // radar altitude: height above the ground or treetops below
+  hudText(g, `R ${Math.round(h.agl / FT)}`, ax + 35, f.cy + 33, h.agl < 6 && !h.onGround ? WARN : HUD, 'small', 'right');
+  // hidden from every enemy nearby
+  if (s.masked) hudText(g, 'MASKED', f.speedRight - 30, f.cy + 33, HUD, 'small');
   // climb-rate caret beside the altitude box: +/-2000 fpm over the caret's height
   const c = f.caret;
   const vy = f.cy - Math.max(-c, Math.min(c, (fpm / 2000) * c));
@@ -323,6 +327,9 @@ export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
     const on = s.hoverHold === 'hold' || Math.floor(s.clock * 2) % 2 === 0;
     if (on) hudText(g, s.hoverHold === 'hold' ? 'HOVER HOLD' : 'HOVER HOLD - SLOWING', W / 2, cy - 22, LOCK, 'small', 'center');
   }
+  if (s.heightHold != null && s.look === 0) hudText(g, `HEIGHT HOLD ${Math.round(s.heightHold / FT)} FT`, W / 2, cy - 22, LOCK, 'small', 'center');
+  // where MISSILE goes; just under it when a missile is coming too
+  if (s.pullUp && Math.floor(s.clock * 4) % 2 === 0) hudText(g, 'PULL UP', W / 2, cy + (s.warnings.missile ? 47 : 38), PAL.red, 'big', 'center');
   if (s.classicSight) {
     drawClassicTargeting(g, s, cy);
     drawRocketCue(g, s, cy);

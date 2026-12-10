@@ -86,6 +86,12 @@ export interface CockpitState {
   night?: boolean;
   /** Hover hold autopilot: slowing down, or holding the hover. */
   hoverHold?: 'braking' | 'hold' | null;
+  /** Terrain-following height hold (L): the height held above the ground, metres; null when off. */
+  heightHold?: number | null;
+  /** No enemy can see you: hills, or ground clutter, hide you from all of them. */
+  masked?: boolean;
+  /** The flight path meets the ground within a few seconds. */
+  pullUp?: boolean;
   /** Troop marks for the map page. */
   troops?: MapTroop[];
   /** Fourteen systems in lamp order: 0 OK, 1 damaged, 2 destroyed. */

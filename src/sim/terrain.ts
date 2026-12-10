@@ -9,7 +9,10 @@
 
 import { DEG, clamp, rng } from './math';
 import { addScenery, type Scenery } from './scenery';
-import { buildRugged, carveStrip, fieldHeight, fieldValue, levelSpot, levelsAlong, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+import { buildForest, buildRugged, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+
+/** Height of the forest canopy above the ground, metres. */
+export const TREE_H = 14;
 
 export type TerrainKind = 'classic' | 'rugged';
 
@@ -92,6 +95,8 @@ export interface Ground {
   h: number;
   /** Surface slope in radians. */
   slope: number;
+  /** The top of a forest canopy: solid, but nowhere to land. */
+  trees?: boolean;
 }
 
 const BUCKET = 600;
@@ -193,6 +198,7 @@ export function groundAt(world: World, x: number, z: number): Ground {
     const s = sampleField(world.heights, x, z);
     h = s.h;
     slope = Math.atan(Math.hypot(s.gx, s.gz));
+    if (inForest(world.heights, x, z)) return { h: h + TREE_H, slope: 0, trees: true };
   }
   const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
   if (list) {
@@ -223,7 +229,23 @@ export function onLowland(world: World, x: number, z: number): boolean {
   const f = world.heights;
   if (!f) return terrainHeight(world, x, z) <= 0;
   const s = sampleField(f, x, z);
-  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14;
+  return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !inForest(f, x, z);
+}
+
+/** Is (x, z) in woodland? Never on CLASSIC. */
+export function forestAt(world: World, x: number, z: number): boolean {
+  return !!world.heights && inForest(world.heights, x, z);
+}
+
+/**
+ * Low among the trees: in or beside a wood, no higher than a little over the canopy.
+ * Enemy eyes find you at half the range there.
+ */
+export function inTreeCover(world: World, x: number, y: number, z: number): boolean {
+  const f = world.heights;
+  if (!f?.forest) return false;
+  if (y - terrainHeight(world, x, z) > TREE_H + 15) return false;
+  return [[0, 0], [70, 0], [-70, 0], [0, 70], [0, -70]].some(([dx, dz]) => inForest(f, x + dx, z + dz));
 }
 
 export function baseAt(world: World, x: number, z: number): Base | undefined {
@@ -374,6 +396,11 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     // each base on a level pad
     for (const b of bases) levelSpot(f, b.x, b.z, Math.hypot(b.w, b.l) / 2 + 40, 260, fieldHeight(f, b.x, b.z));
     updateRise(f);
+    // woods, clear of the rivers, roads and bases
+    f.forest = buildForest(f, seed, {
+      strips: [...rivers, ...roads].map((r) => ({ pts: r.pts, flat: r.width / 2 + 75, ramp: 1 })),
+      spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 400 : 650, ramp: 1 })),
+    });
   }
 
   // enough of a world for onLowland before the rest exists

@@ -433,8 +433,11 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
       } else {
         result = sink <= LIMITS.easySink && speed <= LIMITS.easySpeed && g2.slope <= LIMITS.easySlope && attitude < 35 * DEG ? 'perfect' : 'crash';
       }
+      // treetops are solid, but there is no setting down on them
+      if (g2.trees) result = 'crash';
       if (result === 'crash') {
-        if (g2.slope > (s.realisticLanding ? LIMITS.maxSlope : LIMITS.easySlope)) reason = 'TRIED TO LAND ON A SLOPE';
+        if (g2.trees) reason = 'FLEW INTO THE TREES';
+        else if (g2.slope > (s.realisticLanding ? LIMITS.maxSlope : LIMITS.easySlope)) reason = 'TRIED TO LAND ON A SLOPE';
         else if (speed > (s.realisticLanding ? LIMITS.hardSpeed : LIMITS.easySpeed)) reason = 'HIT THE GROUND TOO FAST';
         else if (attitude >= (s.realisticLanding ? 18 : 35) * DEG) reason = 'TOUCHED DOWN TILTED';
         else reason = 'DESCENDED TOO FAST';

@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { PAL } from './palette';
 import type { Patch } from '../sim/scenery';
-import type { Building, World } from '../sim/terrain';
+import { TREE_H, terrainHeight, type Building, type World } from '../sim/terrain';
+import { rng } from '../sim/math';
 import { drapeGeometry, drapeMaterial } from './drape';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -112,10 +113,48 @@ function addSettlements(scene: THREE.Scene, buildings: Building[]) {
   instances(scene, spire, PAL.roofRed, spires);
 }
 
+const FOREST_FLOOR = '#2c7a2c';
+const TREE_COLOURS = ['#1f6428', '#2a7430', '#195a24'];
+/** Trees per wooded cell: enough that a wood reads as a wood, not a scatter. */
+const TREES_PER_CELL = 14;
+
+/** RUGGED woods: a dark floor laid over each wooded cell and flat-shaded cone trees on it. */
+function addForest(scene: THREE.Scene, world: World) {
+  const f = world.heights;
+  if (!f?.forest) return;
+  const rand = rng(world.seed * 61 + 5);
+  const floor: number[] = [];
+  const trees: Placement[][] = TREE_COLOURS.map(() => []);
+  for (let j = 0; j < f.n; j++) {
+    for (let i = 0; i < f.n; i++) {
+      if (!f.forest[j * f.n + i]) continue;
+      const x1 = f.x0 + i * f.cell, z1 = f.z0 + j * f.cell, x2 = x1 + f.cell, z2 = z1 + f.cell;
+      floor.push(x1, 0, z1, x1, 0, z2, x2, 0, z2, x1, 0, z1, x2, 0, z2, x2, 0, z1);
+      for (let k = 0; k < TREES_PER_CELL; k++) {
+        const r = 4.5 + rand() * 2.5;
+        const x = x1 + r + rand() * (f.cell - 2 * r), z = z1 + r + rand() * (f.cell - 2 * r);
+        const hgt = TREE_H * (0.8 + rand() * 0.3);
+        // sunk a little so a tree on a slope never floats
+        trees[Math.floor(rand() * TREE_COLOURS.length)].push({ x, y: terrainHeight(world, x, z) - 1, z, turn: rand() * Math.PI, sx: r, sy: hgt + 1, sz: r });
+      }
+    }
+  }
+  if (!floor.length) return;
+  const m = drapeMaterial(FOREST_FLOOR, -84);
+  const mesh = new THREE.Mesh(drapeGeometry(geometry(floor), world), m.m);
+  mesh.renderOrder = m.order;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  const cone = new THREE.ConeGeometry(1, 1, 6);
+  cone.translate(0, 0.5, 0);
+  TREE_COLOURS.forEach((c, i) => instances(scene, cone, c, trees[i]));
+}
+
 export function addSceneryMeshes(scene: THREE.Scene, world: World) {
   const s = world.scenery;
   addPatches(scene, world, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
   addPatches(scene, world, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
   addPatches(scene, world, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
   addSettlements(scene, world.buildings);
+  addForest(scene, world);
 }

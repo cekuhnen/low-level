@@ -2,6 +2,7 @@
 // Placement is seeded, so the same seed always gives the same targets.
 
 import { HALF, onLowland, terrainHeight, type World } from './terrain';
+import { fieldValue } from './heightfield';
 import { rng } from './math';
 
 /** How a target takes damage. Soft targets fall to the cannon and rockets, armour needs Hellfires. */
@@ -99,6 +100,8 @@ export interface Unit {
   air?: AirState;
   /** Index in world.bases of the base a friendly unit guards. */
   base?: number;
+  /** RUGGED: an observation post on high ground. It does not fight; it spots you and alerts its group. */
+  post?: boolean;
 }
 
 export interface UnitGroup {
@@ -132,16 +135,27 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   const groups: UnitGroup[] = [];
   const home = world.home;
   let tries = 0;
+  // RUGGED: air defence sets up where the roads run through valleys and passes
+  const passes = world.heights ? valleyPoints(world) : [];
   while (groups.length < THEMES.length && tries < 500) {
     tries++;
-    const x = (rand() - 0.5) * (2 * HALF - 1600);
-    const z = (rand() - 0.5) * (2 * HALF - 1600);
+    const guard = passes.length > 0 && (THEMES[groups.length].label === 'AIR DEFENSE' || THEMES[groups.length].label === 'BUNKERS') && tries < 300;
+    let x: number, z: number;
+    if (guard) {
+      // beside the road, not on it
+      const p = passes[Math.floor(rand() * passes.length)];
+      x = p.x + p.nx * 110;
+      z = p.z + p.nz * 110;
+    } else {
+      x = (rand() - 0.5) * (2 * HALF - 1600);
+      z = (rand() - 0.5) * (2 * HALF - 1600);
+    }
     const d = Math.hypot(x - home.x, z - home.z);
     // first groups closer to home so there is something to find quickly
-    const maxD = groups.length < 2 ? 5000 : 9000;
+    const maxD = groups.length < 2 && !guard ? 5000 : 9000;
     if (d < 2500 || d > maxD) continue;
     if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) continue;
-    if (!flat(world, x, z, 160)) continue;
+    if (!flat(world, x, z, guard ? 80 : 160)) continue;
     if (groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500)) continue;
     const theme = THEMES[groups.length];
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
@@ -184,5 +198,46 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       hp: UNIT_TYPES.vulcan.hp, alive: true, enemy: false, group: -1, base: i,
     });
   });
+  if (world.heights) addPosts(world, seed, units, groups);
   return { units, groups };
+}
+
+/** Road points that run between high ground on both sides, with the sideways direction. */
+function valleyPoints(world: World): { x: number; z: number; nx: number; nz: number }[] {
+  const out: { x: number; z: number; nx: number; nz: number }[] = [];
+  for (const r of world.roads) {
+    for (let i = 1; i < r.pts.length - 1; i += 3) {
+      const [x, z] = r.pts[i];
+      if (Math.abs(x) > HALF - 1500 || Math.abs(z) > HALF - 1500) continue;
+      const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az) || 1;
+      const nx = -(bz - az) / len, nz = (bx - ax) / len;
+      const here = terrainHeight(world, x, z);
+      const side = Math.min(terrainHeight(world, x + nx * 600, z + nz * 600), terrainHeight(world, x - nx * 600, z - nz * 600));
+      if (side - here > 60) out.push({ x, z, nx, nz });
+    }
+  }
+  return out;
+}
+
+/**
+ * One observation post per group where there is a summit for it: the highest of a few spots
+ * 0.8 to 2.8 km out, well up a mountain. Its own random stream, so the rest stays put.
+ */
+function addPosts(world: World, seed: number, units: Unit[], groups: UnitGroup[]) {
+  const f = world.heights!;
+  const rand = rng(seed * 7 + 3);
+  for (const g of groups) {
+    let best: { x: number; z: number; y: number } | null = null;
+    for (let k = 0; k < 80; k++) {
+      const a = rand() * Math.PI * 2, d = 800 + rand() * 2000;
+      const x = g.x + Math.sin(a) * d, z = g.z - Math.cos(a) * d;
+      if (Math.abs(x) > HALF - 400 || Math.abs(z) > HALF - 400) continue;
+      if (fieldValue(f, f.rise, x, z) < 100) continue;
+      const y = terrainHeight(world, x, z);
+      if (!best || y > best.y) best = { x, z, y };
+    }
+    if (!best) continue;
+    units.push({ id: units.length, kind: 'infantry', x: best.x, y: best.y, z: best.z, heading: Math.atan2(g.x - best.x, -(g.z - best.z)), hp: UNIT_TYPES.infantry.hp, alive: true, enemy: true, group: g.id, post: true });
+  }
 }
