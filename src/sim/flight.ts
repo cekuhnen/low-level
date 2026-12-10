@@ -9,6 +9,7 @@
 
 import { DEG, FPM, G, KT, LB, FT, approach, clamp, lag, smoothstep } from './math';
 import { baseAt, groundAt, type World } from './terrain';
+import { ridgeAir } from './ridgeair';
 
 export interface FlightSettings {
   realisticFlight: boolean;
@@ -271,7 +272,9 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   const [ux, uy, uz] = bodyUp(h);
   const fhx = Math.sin(h.heading), fhz = -Math.cos(h.heading); // forward, horizontal
   const rhx = Math.cos(h.heading), rhz = Math.sin(h.heading); // right, horizontal
-  const ax = h.vx - env.windX, ay = h.vy, az = h.vz - env.windZ; // air-relative velocity
+  // Realistic: over RUGGED hills the air itself rises on windward slopes and sinks in the lee
+  const airVy = s.realisticFlight && !h.onGround ? ridgeAir(env.world, env.windX, env.windZ, h.x, h.y, h.z) : 0;
+  const ax = h.vx - env.windX, ay = h.vy - airVy, az = h.vz - env.windZ; // air-relative velocity
   const uf = ax * fhx + az * fhz;
   const ur = ax * rhx + az * rhz;
   const vh = Math.hypot(uf, ur);

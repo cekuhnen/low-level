@@ -13,6 +13,9 @@ import type { Heightfield } from '../sim/heightfield';
 import { drapeGeometry, drapeMaterial } from './drape';
 
 const EYE_HEIGHT = 2.4;
+/** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
+const HAZE_NEAR = 2500;
+const HAZE_FAR = 17000;
 
 function flatMat(color: string, order: number) {
   const m = new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
@@ -135,6 +138,11 @@ const FLIR_HOT = new THREE.Color('#eaffea');
 
 function tint(m: THREE.Material, look: Look) {
   const mat = m as THREE.MeshBasicMaterial;
+  // tracers, flames and fires shine through the haze
+  if (m.userData.glow && mat.fog) {
+    mat.fog = false;
+    m.needsUpdate = true;
+  }
   if (!mat.color || m.userData.glow || m.userData.look === look) return;
   m.userData.look = look;
   const base: THREE.Color = (m.userData.base ??= mat.color.clone());
@@ -165,6 +173,8 @@ export class WorldView {
   constructor(world: World) {
     const scene = this.scene;
     scene.background = this.background;
+    // RUGGED: haze, so far ridges fade into the sky and the ranges read as layers in depth
+    if (world.heights) scene.fog = new THREE.Fog(PAL.sky, HAZE_NEAR, HAZE_FAR);
     scene.add(this.ambient);
     const sun = this.sun;
     sun.position.set(-0.6, 1, 0.35);
@@ -305,6 +315,8 @@ export class WorldView {
     this.sun.intensity = sun;
     this.sun.color.set(col);
     this.background.set(look === 'night' ? NIGHT_SKY : look === 'flir' ? FLIR_SKY : PAL.sky);
+    // the haze takes the colour of the sky behind it
+    if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.background);
     this.scene.traverse((o) => {
       const mat = (o as THREE.Mesh).material;
       if (!mat) return;
