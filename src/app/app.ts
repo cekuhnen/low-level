@@ -54,9 +54,8 @@ export class App {
     const input = new Input(window, display.overlay, (x, y) => display.toLogical(x, y));
     const sound = new Sound();
     sound.setEnabled(settings.sound);
-    // test flag for the bigger sector: ?sector=2 builds a 28.8 km map
-    const k = Number(new URLSearchParams(location.search).get('sector'));
-    if (k === 2) setSectorScale(2);
+    // ?sector=1 builds the old 14.4 km map, for comparison
+    if (new URLSearchParams(location.search).get('sector') === '1') setSectorScale(1);
     const world = generateWorld(WORLD_SEED, settings.terrain);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.roster = loadRoster(localStorage);

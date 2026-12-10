@@ -2,7 +2,7 @@
 //
 //   points   = (primary 1000 + secondary 600 + target values) x risk x time x survival
 //   risk     = duty style x reality, 0.5 (very low) to 2.0 (ultimate)
-//   time     = 1.0 up to 20 minutes, then 3% less per minute, never below 0.5
+//   time     = 1.0 up to 30 minutes (20 on the small sector), then 3% less per minute, never below 0.5
 //   survival = landed at a friendly base 1.0, elsewhere 0.7, crashed 0.4
 //
 // Achieving neither objective rates a poor mission whatever else was destroyed.
@@ -10,6 +10,7 @@
 
 import type { EnemyLine } from './mission';
 import type { UnitKind } from './units';
+import { SCALE } from './terrain';
 
 export type Style = 'regular' | 'volunteer' | 'hazardous';
 export const STYLE_NAMES: Record<Style, string> = { regular: 'REGULAR', volunteer: 'VOLUNTEER', hazardous: 'VOLUNTEER HAZARDOUS' };
@@ -66,7 +67,9 @@ export interface Score {
 }
 
 export function timeFactor(seconds: number): number {
-  const over = Math.max(0, seconds / 60 - 20);
+  // the flights are longer on a bigger sector, so there is longer before credit starts to go
+  const grace = 10 + 10 * SCALE;
+  const over = Math.max(0, seconds / 60 - grace);
   return Math.max(0.5, 1 - 0.03 * over);
 }
 

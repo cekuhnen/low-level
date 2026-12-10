@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
 import { createFlyingHeli, type Heli } from './flight';
-import { generateWorld, makeHill, onLowland, terrainHeight, type World } from './terrain';
+import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
 
 const DT = 1 / 60;
@@ -52,7 +52,7 @@ describe('unit placement', () => {
   const { units, groups } = placeUnits(world, 1986);
 
   it('places several groups away from the home base', () => {
-    expect(groups.length).toBe(6);
+    expect(groups.length).toBe(6 * SCALE);
     for (const g of groups) expect(Math.hypot(g.x - world.home.x, g.z - world.home.z)).toBeGreaterThan(2400);
   });
 
@@ -62,7 +62,7 @@ describe('unit placement', () => {
   });
 
   it('has two Hinds waiting', () => {
-    expect(units.filter((u) => u.kind === 'hind' && u.air?.mode === 'wait').length).toBe(2);
+    expect(units.filter((u) => u.kind === 'hind' && u.air?.mode === 'wait').length).toBe(2 * SCALE);
   });
 
   it('is the same for the same seed', () => {

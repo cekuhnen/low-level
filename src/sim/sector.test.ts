@@ -5,7 +5,7 @@ import { generateWorld, HALF, setSectorScale } from './terrain';
 
 // The bigger test sector (?sector=2): everything scales with it and stays inside it.
 describe('sector scale 2', () => {
-  afterAll(() => setSectorScale(1));
+  afterAll(() => setSectorScale(2));
 
   it('builds a 28.8 km rugged world with twice the groups, all inside', () => {
     setSectorScale(2);

@@ -147,7 +147,7 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
       let [x2, y2] = toScreen(v, b.x + b.w / 2, b.z + b.l / 2);
       if (quiet) {
         const [cx, cy] = toScreen(v, b.x, b.z);
-        const hw = b.forward ? 3 : 4, hh = b.forward ? 2.5 : 3;
+        const hw = b.forward ? 2 : 3, hh = b.forward ? 1.5 : 2;
         [x1, y1, x2, y2] = [cx - hw, cy - hh, cx + hw, cy + hh];
         g.rect(x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, PAL.black);
       }
@@ -293,7 +293,7 @@ export function drawTroops(g: Gfx, v: MapView, troops: MapTroop[], clock = 0, si
         }
         ctx.save();
         ctx.shadowColor = `rgba(255, 196, 40, ${0.75 + 0.25 * pulse})`;
-        ctx.shadowBlur = (2.5 + 2.5 * pulse) * px;
+        ctx.shadowBlur = (2.5 + 2.5 * pulse) * px * Math.min(1, size);
         // two passes build the halo up
         drawTroopSymbol(g, sym, 0, 0, TROOP_GOLD);
         drawTroopSymbol(g, sym, 0, 0, TROOP_GOLD);

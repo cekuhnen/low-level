@@ -58,14 +58,13 @@ export function drawObjectives(g: Gfx, v: MapView, objectives: MapObjective[], c
   for (const o of objectives) {
     const [x, y] = toScreen(v, o.x, o.z);
     const c = o.done ? PAL.white : PAL.violet;
-    const bx = Math.round(x) - 7, by = Math.round(y) - 5;
+    const bx = Math.round(x) - 5, by = Math.round(y) - 4;
     if (o.done || blink) {
-      g.frame(bx - 1, by - 1, 16, 12, PAL.black);
-      g.frame(bx, by, 14, 10, c);
-      g.frame(bx + 1, by + 1, 12, 8, c);
+      g.frame(bx - 1, by - 1, 12, 10, PAL.black);
+      g.frame(bx, by, 10, 8, c);
     }
-    g.rect(Math.round(x) - 7, Math.round(y) + 7, 14, 7, 'rgba(0,0,0,0.6)');
-    g.text(o.name, Math.round(x), Math.round(y) + 8, c, 'small', 'center');
+    g.rect(Math.round(x) - 7, Math.round(y) + 5, 14, 7, 'rgba(0,0,0,0.6)');
+    g.text(o.name, Math.round(x), Math.round(y) + 6, c, 'small', 'center');
   }
 }
 
@@ -107,23 +106,23 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   }
   drawGridBars(g, v);
   drawBaseLabels(g, p.world, v);
-  drawTroops(g, v, p.troops, p.clock, 1.6);
+  drawTroops(g, v, p.troops, p.clock, 0.75);
   drawObjectives(g, v, p.objectives, p.clock);
   const blink = Math.floor(p.clock * 3) % 2 === 0;
   if (p.markHome && blink) {
     const [hx, hy] = toScreen(v, p.world.home.x, p.world.home.z);
-    drawCross(g, hx + 0.5, hy + 0.5, 7, PAL.black);
-    drawCross(g, hx, hy, 7, PAL.yellow);
+    drawCross(g, hx + 0.5, hy + 0.5, 5, PAL.black);
+    drawCross(g, hx, hy, 5, PAL.yellow);
   }
   if (p.ins) {
     const [ix, iy] = toScreen(v, p.ins.x, p.ins.z);
-    drawCross(g, ix + 0.5, iy + 0.5, 6, PAL.black);
-    drawCross(g, ix, iy, 6, PAL.red);
+    drawCross(g, ix + 0.5, iy + 0.5, 4, PAL.black);
+    drawCross(g, ix, iy, 4, PAL.red);
   }
   if (p.heli && blink) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);
-    drawHeliMarker(g, hx + 0.6, hy + 0.6, p.heli.heading, PAL.black, 5);
-    drawHeliMarker(g, hx, hy, p.heli.heading, PAL.yellow, 5);
+    drawHeliMarker(g, hx + 0.6, hy + 0.6, p.heli.heading, PAL.black, 3);
+    drawHeliMarker(g, hx, hy, p.heli.heading, PAL.yellow, 3);
   }
   drawPanel(g, p);
 }

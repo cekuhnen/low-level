@@ -6,7 +6,8 @@ import { PAL } from './palette';
 import type { Patch } from '../sim/scenery';
 import { TREE_H, terrainHeight, type Building, type World } from '../sim/terrain';
 import { rng } from '../sim/math';
-import { drapeGeometry, drapeMaterial } from './drape';
+import { drapeGeometry } from './drape';
+import { flirAware, tiledInstances, type GroundLayers, type TreeAt } from './tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -19,8 +20,8 @@ function geometry(pos: number[]): THREE.BufferGeometry {
 
 const lambert = (color: string) => new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide });
 
-/** Flat patches, one mesh per colour, drawn without depth like the rest of the ground (RUGGED: laid over it). */
-function addPatches(scene: THREE.Scene, world: World, patches: Patch[], colours: readonly string[], order: number) {
+/** Flat patches, one mesh per colour, drawn without depth like the rest of the ground (RUGGED: laid over it, with the other ground layers). */
+function addPatches(scene: THREE.Scene, world: World, ground: GroundLayers, patches: Patch[], colours: readonly string[], order: number) {
   colours.forEach((colour, i) => {
     const pos: number[] = [];
     for (const p of patches) {
@@ -29,9 +30,11 @@ function addPatches(scene: THREE.Scene, world: World, patches: Patch[], colours:
       for (const [x, z] of [a, b, c, a, c, d]) pos.push(x, 0, z);
     }
     if (!pos.length) return;
-    const mesh = world.heights
-      ? new THREE.Mesh(drapeGeometry(geometry(pos), world), drapeMaterial(colour, order).m)
-      : new THREE.Mesh(geometry(pos), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    if (world.heights) {
+      ground.add(drapeGeometry(geometry(pos), world), colour, order);
+      return;
+    }
+    const mesh = new THREE.Mesh(geometry(pos), new THREE.MeshBasicMaterial({ color: colour, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
     mesh.renderOrder = order;
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -119,12 +122,14 @@ const TREE_COLOURS = ['#1f6428', '#2a7430', '#195a24'];
 const TREES_PER_CELL = 14;
 
 /** RUGGED woods: a dark floor laid over each wooded cell and flat-shaded cone trees on it. */
-function addForest(scene: THREE.Scene, world: World) {
+function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const f = world.heights;
   if (!f?.forest) return;
   const rand = rng(world.seed * 61 + 5);
   const floor: number[] = [];
-  const trees: Placement[][] = TREE_COLOURS.map(() => []);
+  const trees: TreeAt[] = [];
+  const colours = TREE_COLOURS.map((c) => new THREE.Color(c));
+  const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (let j = 0; j < f.n; j++) {
     for (let i = 0; i < f.n; i++) {
       if (!f.forest[j * f.n + i]) continue;
@@ -135,26 +140,25 @@ function addForest(scene: THREE.Scene, world: World) {
         const x = x1 + r + rand() * (f.cell - 2 * r), z = z1 + r + rand() * (f.cell - 2 * r);
         const hgt = TREE_H * (0.8 + rand() * 0.3);
         // sunk a little so a tree on a slope never floats
-        trees[Math.floor(rand() * TREE_COLOURS.length)].push({ x, y: terrainHeight(world, x, z) - 1, z, turn: rand() * Math.PI, sx: r, sy: hgt + 1, sz: r });
+        const colour = colours[Math.floor(rand() * colours.length)];
+        const matrix = new THREE.Matrix4().compose(p.set(x, terrainHeight(world, x, z) - 1, z), q.setFromAxisAngle(UP, rand() * Math.PI), s.set(r, hgt + 1, r));
+        trees.push({ matrix, color: colour });
       }
     }
   }
   if (!floor.length) return;
-  const m = drapeMaterial(FOREST_FLOOR, -84);
-  const mesh = new THREE.Mesh(drapeGeometry(geometry(floor), world), m.m);
-  mesh.renderOrder = m.order;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  ground.add(drapeGeometry(geometry(floor), world), FOREST_FLOOR, -84);
   const cone = new THREE.ConeGeometry(1, 1, 6);
   cone.translate(0, 0.5, 0);
-  TREE_COLOURS.forEach((c, i) => instances(scene, cone, c, trees[i]));
+  // one mesh per tile, so woods out of view are skipped
+  tiledInstances(scene, cone, flirAware(lambert('#ffffff')), trees);
 }
 
-export function addSceneryMeshes(scene: THREE.Scene, world: World) {
+export function addSceneryMeshes(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const s = world.scenery;
-  addPatches(scene, world, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
-  addPatches(scene, world, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
-  addPatches(scene, world, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
+  addPatches(scene, world, ground, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
+  addPatches(scene, world, ground, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
+  addPatches(scene, world, ground, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
   addSettlements(scene, world.buildings);
-  addForest(scene, world);
+  addForest(scene, world, ground);
 }

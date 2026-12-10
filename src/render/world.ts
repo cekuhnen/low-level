@@ -10,7 +10,8 @@ import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
 import type { Heightfield } from '../sim/heightfield';
-import { drapeGeometry, drapeMaterial } from './drape';
+import { drapeGeometry } from './drape';
+import { flirAware, GroundLayers, tileGeometry } from './tiles';
 
 const EYE_HEIGHT = 2.4;
 /** RUGGED haze: clear air to here, metres, then thickening to the sky colour at HAZE_FAR. */
@@ -144,6 +145,15 @@ function tint(m: THREE.Material, look: Look) {
     m.needsUpdate = true;
   }
   if (!mat.color || m.userData.glow || m.userData.look === look) return;
+  // colours per vertex or instance: the shader does the infrared look (see tiles.ts)
+  if (m.userData.flir) {
+    m.userData.flir.value = look === 'flir' ? 1 : 0;
+    if (look === 'flir') {
+      m.userData.look = look;
+      mat.color.copy((m.userData.base ??= mat.color.clone()));
+      return;
+    }
+  }
   m.userData.look = look;
   const base: THREE.Color = (m.userData.base ??= mat.color.clone());
   if (look === 'day') mat.color.copy(base);
@@ -174,7 +184,14 @@ export class WorldView {
     const scene = this.scene;
     scene.background = this.background;
     // RUGGED: haze, so far ridges fade into the sky and the ranges read as layers in depth
-    if (world.heights) scene.fog = new THREE.Fog(PAL.sky, HAZE_NEAR, HAZE_FAR);
+    if (world.heights) {
+      scene.fog = new THREE.Fog(PAL.sky, HAZE_NEAR, HAZE_FAR);
+      // past the haze everything is sky colour, so the cameras stop there and skip those tiles
+      for (const cam of [this.camera, this.tads, this.below]) {
+        cam.far = HAZE_FAR + 200;
+        cam.updateProjectionMatrix();
+      }
+    }
     scene.add(this.ambient);
     const sun = this.sun;
     sun.position.set(-0.6, 1, 0.35);
@@ -189,42 +206,48 @@ export class WorldView {
     };
 
     // ground
-    const ground = new THREE.PlaneGeometry(60000, 60000);
-    ground.rotateX(-Math.PI / 2);
-    add(ground, flatMat(PAL.grass, -100));
+    const plain = new THREE.PlaneGeometry(60000, 60000);
+    plain.rotateX(-Math.PI / 2);
+    add(plain, flatMat(PAL.grass, -100));
 
-    // RUGGED: the flat layers are cut up and laid over the terrain (see drape.ts)
+    // RUGGED: the flat layers are cut up, laid over the terrain (see drape.ts) and merged per
+    // tile (see tiles.ts); CLASSIC: one flat mesh each
     const draped = !!world.heights;
-    const layer = (color: string, order: number) => (draped ? drapeMaterial(color, order) : flatMat(color, order));
-    const shape = (g: THREE.BufferGeometry) => (draped ? drapeGeometry(g, world) : g);
+    const ground = new GroundLayers();
+    const flats = new Map<string, ReturnType<typeof flatMat>>();
+    const lay = (g: THREE.BufferGeometry, color: string, order: number) => {
+      if (draped) return ground.add(drapeGeometry(g, world), color, order);
+      const k = `${color}/${order}`;
+      if (!flats.has(k)) flats.set(k, flatMat(color, order));
+      add(g, flats.get(k)!);
+    };
 
     // fields
-    const fieldMats = [layer(PAL.fieldA, -90), layer(PAL.fieldB, -90), layer(PAL.fieldC, -90)];
+    const fieldCols = [PAL.fieldA, PAL.fieldB, PAL.fieldC];
     for (const f of world.fields) {
       const g = new THREE.PlaneGeometry(f.w, f.l);
       g.rotateX(-Math.PI / 2);
       g.rotateY(-f.rot);
       g.translate(f.cx, 0, f.cz);
-      add(shape(g), fieldMats[f.shade]);
+      lay(g.toNonIndexed(), fieldCols[f.shade], -90);
     }
-    for (const r of world.rivers) add(shape(stripGeometry(r)), layer(PAL.river, -80));
-    for (const r of world.roads) add(shape(stripGeometry(r)), layer(PAL.road, -70));
+    for (const r of world.rivers) lay(stripGeometry(r), PAL.river, -80);
+    for (const r of world.roads) lay(stripGeometry(r), PAL.road, -70);
 
     // bases: concrete pad and landing T
     for (const b of world.bases) {
       const pad = new THREE.PlaneGeometry(b.w, b.l);
       pad.rotateX(-Math.PI / 2);
       pad.translate(b.x, 0, b.z);
-      add(shape(pad), layer(PAL.concrete, -60));
-      const tMat = layer(PAL.white, -50);
+      lay(pad.toNonIndexed(), PAL.concrete, -60);
       const bar = new THREE.PlaneGeometry(30, 5);
       bar.rotateX(-Math.PI / 2);
       bar.translate(b.x, 0, b.z - 12);
-      add(shape(bar), tMat);
+      lay(bar.toNonIndexed(), PAL.white, -50);
       const stem = new THREE.PlaneGeometry(5, 26);
       stem.rotateX(-Math.PI / 2);
       stem.translate(b.x, 0, b.z + 3);
-      add(shape(stem), tMat);
+      lay(stem.toNonIndexed(), PAL.white, -50);
     }
 
     // hills: one pyramid mesh each, flat shaded so the faces read as facets
@@ -247,18 +270,20 @@ export class WorldView {
     scene.add(hills);
 
     if (world.heights) {
-      const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-      const mountains = new THREE.Mesh(ruggedGeometry(world.heights), mat);
-      // after the far plain, before the layers laid over it
-      mountains.renderOrder = -99;
-      mountains.frustumCulled = false;
-      scene.add(mountains);
+      const mat = flirAware(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+      // one mesh per tile, after the far plain, before the layers laid over it
+      for (const g of tileGeometry(ruggedGeometry(world.heights))) {
+        const mountains = new THREE.Mesh(g, mat);
+        mountains.renderOrder = -99;
+        scene.add(mountains);
+      }
     }
 
     for (const b of world.buildings) {
       if (b.kind !== 'house' && b.kind !== 'block' && b.kind !== 'church') scene.add(buildingMesh(b));
     }
-    addSceneryMeshes(scene, world);
+    addSceneryMeshes(scene, world, ground);
+    ground.build(scene);
     this.combat = new CombatView(scene);
     this.camera.layers.enable(EYE_LAYER);
   }

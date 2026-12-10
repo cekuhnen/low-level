@@ -268,6 +268,26 @@ export function smoothLevels(v: number[], half: number): number[] {
   });
 }
 
+/**
+ * Levels along a polyline with no stretch steeper than `grade`: where the ground is steeper,
+ * the bed is cut in at the top and built up at the bottom. Meets in the middle of each climb.
+ */
+export function limitGrade(pts: [number, number][], v: number[], grade: number): number[] {
+  const out = v.slice();
+  const len = (i: number) => Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+  for (let pass = 0; pass < 4; pass++) {
+    for (let i = 1; i < out.length; i++) {
+      const d = grade * len(i - 1);
+      out[i] = Math.min(Math.max(out[i], out[i - 1] - d), out[i - 1] + d);
+    }
+    for (let i = out.length - 2; i >= 0; i--) {
+      const d = grade * len(i);
+      out[i] = Math.min(Math.max(out[i], out[i + 1] - d), out[i + 1] + d);
+    }
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------------- forest
 
 /**

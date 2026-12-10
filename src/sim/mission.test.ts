@@ -68,8 +68,9 @@ describe('scoring', () => {
   });
 
   it('loses credit after 20 minutes', () => {
-    expect(timeFactor(20 * 60)).toBe(1);
-    expect(timeFactor(30 * 60)).toBeCloseTo(0.7);
+    // 30 minutes' grace on the default 2x sector
+    expect(timeFactor(30 * 60)).toBe(1);
+    expect(timeFactor(40 * 60)).toBeCloseTo(0.7);
     expect(timeFactor(90 * 60)).toBe(0.5);
   });
 

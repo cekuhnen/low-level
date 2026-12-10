@@ -4,25 +4,26 @@
 // gives the same map.
 //
 // Coordinates: x = east, z = south (three.js convention), y = up, metres.
-// North is -z. The sector is 14.4 km square (about 80 square miles) centred
-// on the origin and divided into 12 x 12 grid cells of 1.2 km.
+// North is -z. The sector is 28.8 km square centred on the origin and divided into
+// 12 x 12 grid cells of 2.4 km (setSectorScale(1) gives the old 14.4 km, 1.2 km cells).
 
 import { DEG, clamp, rng } from './math';
 import { addScenery, type Scenery } from './scenery';
-import { buildForest, buildRugged, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+import { buildForest, buildRugged, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 /** Height of the forest canopy above the ground, metres. */
 export const TREE_H = 14;
 
 export type TerrainKind = 'classic' | 'rugged';
 
-/** Sector size against the 14.4 km base: 1, or 2 for the bigger test map (`?sector=2`). */
-export let SCALE = 1;
-export let SECTOR = 14400;
+/** Sector size against the 14.4 km base: 2 by default (28.8 km, 2.4 km cells, close to the
+ * original as measured), 1 for the small sector (`?sector=1`). */
+export let SCALE = 2;
+export let SECTOR = 14400 * SCALE;
 export let HALF = SECTOR / 2;
 export let CELL = SECTOR / 12;
 /** Content multiplier: the sector's area against the base. */
-export let AREA = 1;
+export let AREA = SCALE * SCALE;
 
 /** Resize the sector before the world is generated. Distances and counts follow. */
 export function setSectorScale(k: number) {
@@ -407,14 +408,18 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     // roads join the same places as on CLASSIC, but the way a road builder would: along the
     // valleys and over the passes, on an even bed cut into the slopes
     for (const r of roads) r.pts = routeRoad(f, r.pts[0], r.pts[r.pts.length - 1]);
-    for (const r of roads) carveStrip(f, r.pts, smoothLevels(levelsAlong(f, r.pts), 6), r.width / 2 + 6, 90);
-    // rivers in a smoothed bed a little below their banks
-    for (const r of rivers) {
+    // rivers first, in a smoothed bed a little below their banks, so a road beside a river is
+    // levelled on the bank as it ends up
+    const beds = rivers.map((r) => {
       // the lowest ground nearby along its course, smoothed, so it never rides over a swell
       const raw = levelsAlong(f, r.pts);
       const low = raw.map((_, i) => Math.min(...raw.slice(Math.max(0, i - 3), i + 4)));
-      carveStrip(f, r.pts, smoothLevels(low, 3).map((v) => Math.max(0, v - 2.5)), r.width / 2 + 25, 170);
-    }
+      return smoothLevels(low, 3).map((v) => Math.max(0, v - 2.5));
+    });
+    rivers.forEach((r, i) => carveStrip(f, r.pts, beds[i], r.width / 2 + 25, 170));
+    for (const r of roads) carveStrip(f, r.pts, limitGrade(r.pts, smoothLevels(levelsAlong(f, r.pts), 6), 0.12), r.width / 2 + 30, 90);
+    // the channel again where a road crossed it: a ford, kept narrow so the roads nearby stay put
+    rivers.forEach((r, i) => carveStrip(f, r.pts, beds[i], r.width / 2 + 10, 40));
     // each base on a level pad
     for (const b of bases) levelSpot(f, b.x, b.z, Math.hypot(b.w, b.l) / 2 + 40, 260, fieldHeight(f, b.x, b.z));
     updateRise(f);
