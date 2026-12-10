@@ -119,10 +119,11 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
     drawCross(g, ix + 0.5, iy + 0.5, 4, PAL.black);
     drawCross(g, ix, iy, 4, PAL.red);
   }
-  if (p.heli && blink) {
+  // the turning rotor is enough to find the helicopter, so it stays on screen
+  if (p.heli) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);
-    drawHeliSprite(g, hx + 0.7, hy + 0.7, p.heli.heading, PAL.black, 10, p.clock);
-    drawHeliSprite(g, hx, hy, p.heli.heading, PAL.yellow, 10, p.clock);
+    drawHeliSprite(g, hx + 0.6, hy + 0.6, p.heli.heading, PAL.black, 7, p.clock);
+    drawHeliSprite(g, hx, hy, p.heli.heading, PAL.yellow, 7, p.clock);
   }
   drawPanel(g, p);
 }
