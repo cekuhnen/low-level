@@ -45,6 +45,36 @@ describe('missions', () => {
     expect(generateMission(42, world, combat.groups, 3)).toEqual(m);
   });
 
+  it('keeps the same targets and passwords whatever the time and weather settings', () => {
+    const plain = generateMission(42, world, combat.groups, 3);
+    const wet = generateMission(42, world, combat.groups, 3, { time: 'orders', weather: 'real' });
+    expect(wet.primary).toEqual(plain.primary);
+    expect(wet.password).toBe(plain.password);
+    expect(wet.orderNo).toBe(plain.orderNo);
+  });
+
+  it('flies at night only when asked or ordered, with a night H-hour', () => {
+    const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
+    const day = seeds.map((s) => generateMission(s, world, combat.groups, 3, { time: 'day' }));
+    const night = seeds.map((s) => generateMission(s, world, combat.groups, 3, { time: 'night' }));
+    const orders = seeds.map((s) => generateMission(s, world, combat.groups, 3, { time: 'orders' }));
+    expect(day.every((m) => !m.night)).toBe(true);
+    expect(night.every((m) => m.night)).toBe(true);
+    for (const m of night) expect([21, 22, 23, 0, 1, 2, 3]).toContain(Number(m.hHour.slice(0, 2)));
+    const share = orders.filter((m) => m.night).length / seeds.length;
+    expect(share).toBeGreaterThan(0.15);
+    expect(share).toBeLessThan(0.45);
+  });
+
+  it('keeps skies clear and winds light on the clear setting, and varies them on the real one', () => {
+    const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
+    const clear = seeds.map((s) => generateMission(s, world, combat.groups, 3, { weather: 'clear' }));
+    expect(clear.every((m) => m.sky === 'clear' && m.windKt <= 10 && m.visibility === 17000)).toBe(true);
+    const real = seeds.map((s) => generateMission(s, world, combat.groups, 3, { weather: 'real' }));
+    for (const sky of ['clear', 'haze', 'mist', 'gusty']) expect(real.some((m) => m.sky === sky)).toBe(true);
+    expect(real.filter((m) => m.sky === 'mist').every((m) => m.visibility < 5000)).toBe(true);
+  });
+
   it('counts an objective done at three quarters of its ground units', () => {
     const c = createCombat(world, 42);
     const g = c.groups[0].id;

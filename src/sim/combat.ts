@@ -125,6 +125,8 @@ export interface Combat {
   skill: Skill;
   /** A night mission: enemy eyes reach well under half as far. */
   night: boolean;
+  /** Haze or mist on the day: enemy eyes reach this fraction as far. */
+  airSight: number;
   /** Our bases (indexes in world.bases) whose guns fire on us: the countersign was wrong. */
   hostileBases: number[];
   /** Our own units destroyed. */
@@ -340,6 +342,7 @@ export function createCombat(world: World, seed: number): Combat {
     groups,
     skill: BASE_SKILL,
     night: false,
+    airSight: 1,
     hostileBases: [],
     friendlyKills: 0,
     rounds: [],

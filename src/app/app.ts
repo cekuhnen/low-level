@@ -108,7 +108,7 @@ export class App {
   newMission() {
     const seed = Math.floor(Math.random() * 1e6);
     const groups = createCombat(this.ctx.world, seed).groups;
-    this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line);
+    this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line, { time: this.ctx.settings.timeOfDay, weather: this.ctx.settings.weather });
     this.briefing();
   }
   checklist() {
@@ -125,7 +125,7 @@ export class App {
     const m = this.mission;
     if (!m) return this.summary();
     const s = this.ctx.settings;
-    this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: s.night });
+    this.risk = riskFactor({ style: this.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: this.roster.line, night: m.night });
     this.go(new Game(this.ctx, m, this.loadout, (r) => this.debrief(r)));
   }
 

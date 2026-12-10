@@ -191,7 +191,7 @@ export function visualRange(c: Combat, h: Heli): number {
   let vis = 0.4 + 0.6 * Math.max(clamp(h.agl / 60, 0, 1), clamp(kt / 140, 0, 1));
   if (c.time - c.firedAt < 6) vis = Math.max(vis, 1) * 1.4;
   if (c.radarJam || c.irJam) vis *= 1.3;
-  return VISUAL_RANGE * vis * c.skill.sight * (c.night ? NIGHT_EYES : 1);
+  return VISUAL_RANGE * vis * c.skill.sight * c.airSight * (c.night ? NIGHT_EYES : 1);
 }
 
 /** No enemy within MASK_RANGE has a line of sight to you, or ground clutter hides you from all that do. */

@@ -4,7 +4,7 @@
 
 import { recordMission, recordTop, RANKS } from '../save/roster';
 import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, type CareerChange, type Medal } from '../sim/career';
-import type { EnemyLine } from '../sim/mission';
+import type { EnemyLine, TimeOfDay } from '../sim/mission';
 import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
 import { UNIT_TYPES, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
@@ -46,7 +46,7 @@ function currentDuty(app: App): Duty {
 
 function currentRisk(app: App): number {
   const s = app.ctx.settings;
-  return riskFactor({ style: app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: app.roster.line, night: s.night });
+  return riskFactor({ style: app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: app.roster.line, night: s.timeOfDay === 'night' });
 }
 
 /** "Overall risk: Medium" on the right of a paper bar. */
@@ -98,23 +98,24 @@ export class SummaryScreen extends Menu {
     drawPortrait(g, { x: x + 10, y: 103, w: 24, h: 30 }, app.roster.style);
     g.text(STYLE_TEXT[app.roster.style].title, x + 50, 114, P.blue, 'body');
 
-    g.text('CURRENT REALITY LEVELS', x, 139, P.ink, 'bold');
+    g.text('CURRENT REALITY LEVELS', x, 137, P.ink, 'bold');
     const bullets = [
       s.realisticFlight ? 'Real flight' : 'Simple flight',
       s.realisticLanding ? 'Crash landings' : 'Easy landings',
       s.terrain === 'rugged' ? 'Rugged terrain' : 'Classic terrain',
-      s.night ? 'Night missions' : 'Day missions',
+      { day: 'Day only', orders: 'Day or night', night: 'Night only' }[s.timeOfDay],
+      s.weather === 'real' ? 'Real weather' : 'Clear skies',
     ];
     bullets.forEach((b, i) => {
-      const bx = x + 8 + (i % 2) * 150, by = 149 + Math.floor(i / 2) * 10;
+      const bx = x + 8 + (i % 2) * 150, by = 147 + Math.floor(i / 2) * 9;
       g.poly([[bx, by + 3], [bx + 3, by + 1], [bx + 6, by + 3], [bx + 3, by + 5]], P.blue);
       g.text(b, bx + 9, by, P.blue, 'body');
     });
     const risk = currentRisk(app);
-    if (s.training) g.text('Training flights are not scored', W / 2, 177, P.blue, 'body', 'center');
+    if (s.training) g.text('Training flights are not scored', W / 2, 178, P.blue, 'body', 'center');
     else {
-      g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 175, W - 50, P.ink, PAPER_COLORS);
-      g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 177, P.text, 'small', 'right');
+      g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 177, W - 50, P.ink, PAPER_COLORS);
+      g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 179, P.text, 'small', 'right');
     }
     g.text('D DUTY  S STYLE  R REALITY  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
   }
@@ -197,7 +198,7 @@ export class StyleScreen extends Menu {
       choiceRow(g, this.hits, { x: 2, y: 33 + i * 44, w: W - 4, h: 42 }, (b) => drawPortrait(g, b, st), t.title, t.text,
         () => (this.sel === i ? this.app.summary() : this.pick(i)), { selected: i === this.sel, picW: 28 });
     });
-    g.rich(`Your overall level of risk is {blue:${sentence(riskName(currentRisk(this.app)))}}.`, 40, 175, W - 50, P.ink, PAPER_COLORS);
+    g.rich(`Your overall level of risk is {blue:${sentence(riskName(currentRisk(this.app)))}}.`, 40, 177, W - 50, P.ink, PAPER_COLORS);
   }
 }
 
@@ -212,16 +213,41 @@ export class RealityScreen extends Menu {
     this.terrainAtStart = app.ctx.settings.terrain;
   }
 
-  private get groups(): { title: string; options: string[]; sel: number; set: (i: number) => void }[] {
+  /** Left column first, then the right; arrows go through them in this order. */
+  private get groups(): { title: string; options: string[]; notes: string[]; sel: number; set: (i: number) => void }[] {
     const s = this.app.ctx.settings;
     const r = this.app.roster;
     const lines: EnemyLine[] = [1, 2, 3];
+    const times: TimeOfDay[] = ['day', 'orders', 'night'];
     return [
-      { title: 'FLYING YOUR HELICOPTER', options: ['Realistic: real flight performance', 'Easy: simplified flight'], sel: s.realisticFlight ? 0 : 1, set: (i) => (s.realisticFlight = i === 0) },
-      { title: 'LANDING YOUR HELICOPTER', options: ['Realistic: crash landings possible', 'Easy: firm landings forgiven'], sel: s.realisticLanding ? 0 : 1, set: (i) => (s.realisticLanding = i === 0) },
-      { title: 'TERRAIN', options: ['Rugged: ridges and valleys to hide in', 'Classic: open country, pyramid hills'], sel: s.terrain === 'rugged' ? 0 : 1, set: (i) => { s.terrain = i === 0 ? 'rugged' : 'classic'; s.terrainChosen = true; } },
-      { title: 'TIME OF DAY', options: ['Day: good visibility, for them too', 'Night: the sight sees in infrared'], sel: s.night ? 1 : 0, set: (i) => (s.night = i === 1) },
-      { title: 'SELECT ENEMY QUALITY', options: ['1st Line', '2nd Line', '3rd Line'], sel: lines.indexOf(r.line), set: (i) => (r.line = lines[i]) },
+      {
+        title: 'FLYING', options: ['Realistic', 'Easy'], sel: s.realisticFlight ? 0 : 1, set: (i) => (s.realisticFlight = i === 0),
+        notes: ['Real flight performance: weight, torque and settling with power. {blue:Score x1.2}.', 'Simplified flight: the helicopter goes where you point it.'],
+      },
+      {
+        title: 'LANDING', options: ['Realistic', 'Easy'], sel: s.realisticLanding ? 0 : 1, set: (i) => (s.realisticLanding = i === 0),
+        notes: ['Come down too hard or too fast and {red:you crash}. {blue:Score x1.1}.', 'Firm landings are forgiven.'],
+      },
+      {
+        title: 'TERRAIN', options: ['Rugged', 'Classic'], sel: s.terrain === 'rugged' ? 0 : 1, set: (i) => { s.terrain = i === 0 ? 'rugged' : 'classic'; s.terrainChosen = true; },
+        notes: ['Ridges and valleys to hide in, fading into haze.', 'Open country with pyramid hills, as in 1989.'],
+      },
+      {
+        title: 'ENEMY QUALITY', options: ['1st Line', '2nd Line', '3rd Line'], sel: lines.indexOf(r.line), set: (i) => (r.line = lines[i]),
+        notes: ['Elite crews: sharp eyes, quick to fire. {blue:Score x1.3}.', 'Regular crews. {blue:Score x1.15}.', 'Reservists: slow to spot you, poor shots.'],
+      },
+      {
+        title: 'TIME OF DAY', options: ['Day only', 'As ordered', 'Night only'], sel: times.indexOf(s.timeOfDay), set: (i) => (s.timeOfDay = times[i]),
+        notes: [
+          'Every mission flies by day.',
+          'The orders decide: about one mission in three flies at night.',
+          'Every mission flies at night. The sight sees in infrared and {blue:their eyes reach less far}. {blue:Score x1.2}.',
+        ],
+      },
+      {
+        title: 'WEATHER', options: ['Always clear', 'Real'], sel: s.weather === 'clear' ? 0 : 1, set: (i) => (s.weather = i === 0 ? 'clear' : 'real'),
+        notes: ['Clear skies and light winds on every mission.', 'Haze, mist or gusty winds, changing by the day. Mist hides you, and hides them.'],
+      },
     ];
   }
 
@@ -253,15 +279,25 @@ export class RealityScreen extends Menu {
     button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => this.done(), { style: 'green' });
     rule(g, 0, 16, W);
     g.text('SELECT REALITY LEVELS:', 10, 21, P.ink, 'bold');
-    let y = 30;
-    this.groups.forEach((gr, gi) => {
-      g.text(gr.title, 10, y, gi === this.row ? P.blue : P.text, 'bold');
-      if (gi === this.row) g.text('<>', W - 10, y, P.blue, 'bold', 'right');
-      y += 9;
-      y += radioStack(g, this.hits, 16, y, W - 26, gr.options, gr.sel, (i) => this.set(gi, i)) + 1;
+    const gs = this.groups;
+    const col = [{ x: 10, y: 33 }, { x: 166, y: 33 }];
+    gs.forEach((gr, gi) => {
+      const c = col[gi < 4 ? 0 : 1];
+      g.text(gr.title, c.x, c.y, gi === this.row ? P.blue : P.text, 'bold');
+      if (gi === this.row) g.text('<>', c.x + 144, c.y, P.blue, 'bold', 'right');
+      c.y += 9;
+      c.y += radioStack(g, this.hits, c.x + 4, c.y, 140, gr.options, gr.sel, (i) => this.set(gi, i)) + 4;
     });
-    rule(g, 10, y + 1, W - 20);
-    g.rich(`Overall risk - {blue:${sentence(riskName(currentRisk(this.app)))}}`, 90, y + 4, W, P.ink, PAPER_COLORS);
+    // what the highlighted choice means
+    const r = col[1];
+    const gr = gs[this.row];
+    const box = { x: 166, y: r.y + 2, w: 144, h: 168 - r.y };
+    g.rect(box.x, box.y, box.w, box.h, P.ink);
+    g.rect(box.x + 1, box.y + 1, box.w - 2, box.h - 2, '#f4f0e4');
+    g.text(gr.options[gr.sel].toUpperCase(), box.x + 5, box.y + 4, P.blue, 'bold');
+    g.rich(gr.notes[gr.sel], box.x + 5, box.y + 14, box.w - 10, P.text, PAPER_COLORS);
+    rule(g, 10, 174, W - 20);
+    g.rich(`Overall risk - {blue:${sentence(riskName(currentRisk(this.app)))}}`, 90, 179, W, P.ink, PAPER_COLORS);
   }
 }
 

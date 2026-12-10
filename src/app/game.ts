@@ -14,7 +14,7 @@ import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
 import { dryWeight, fuelTanks, storesFor, type Loadout } from '../sim/loadout';
-import { objectiveDone, type Mission } from '../sim/mission';
+import { objectiveDone, SKIES, type Mission } from '../sim/mission';
 import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
@@ -124,13 +124,14 @@ export class Game {
     private onDone: (r: FlightReport) => void,
   ) {
     this.world = ctx.world;
-    this.night = ctx.settings.night;
+    this.night = mission.night;
     this.training = ctx.settings.training;
     this.view = ctx.view;
     // the wind blows from windFrom, so the air moves the opposite way
     const toward = ((mission.windFrom + 180) * Math.PI) / 180;
     const w = mission.windKt * KT;
-    this.env = { world: this.world, windX: Math.sin(toward) * w, windZ: -Math.cos(toward) * w, tempF: mission.tempF, turbulence: false };
+    this.env = { world: this.world, windX: Math.sin(toward) * w, windZ: -Math.cos(toward) * w, tempF: mission.tempF, turbulence: SKIES[mission.sky].turbulence };
+    this.view.setVisibility(mission.visibility);
     this.newFlight();
   }
 
@@ -193,6 +194,7 @@ export class Game {
     this.combat.stores = storesFor(this.loadout);
     this.combat.skill = SKILL[this.mission.line];
     this.combat.night = this.night;
+    this.combat.airSight = SKIES[this.mission.sky].sight;
     this.hover = null;
     this.heightHold = null;
     this.view.combat.setUnits(this.combat.units);

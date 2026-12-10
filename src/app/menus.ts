@@ -9,6 +9,7 @@ import { clamp } from '../sim/math';
 import {
   loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Pod,
 } from '../sim/loadout';
+import type { Mission } from '../sim/mission';
 import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
 import { THREATS, UNIT_TYPES, type UnitKind } from '../sim/units';
@@ -245,8 +246,7 @@ export class BriefingScreen extends Menu {
       `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.`);
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
-    section('TIME AND WEATHER:', `Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}, {blue:${m.tempF} F}. ` +
-      `Take-off weight up to {blue:${num(maxWeight(m.tempF))} lb}.`);
+    section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
     section('DEPARTURE:', `Home base grid {blue:${gridRef(world.home.x, world.home.z)}}. Rearm at {blue:ALPHA} or {blue:BRAVO}.`);
   }
 
@@ -256,7 +256,7 @@ export class BriefingScreen extends Menu {
     const P = PAPER;
     g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
     const s = this.app.ctx.settings;
-    const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: s.night });
+    const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: m.night });
     const units = createCombat(this.app.ctx.world, m.seed).units.filter((u) => u.enemy);
     const counts = new Map<UnitKind, number>();
     for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
@@ -301,6 +301,19 @@ export class BriefingScreen extends Menu {
     });
     button(g, this.hits, { x: 238, y: 182, w: 78, h: 13 }, 'BACK TO ORDERS', () => (this.page = 'orders'), { style: 'grey', font: 'small' });
   }
+}
+
+/** "Night. Mist, 4.5 km to see. Wind 18 kts from 170, 51 F." The long form says what it means. */
+function weatherText(m: Mission, long = false): string {
+  const km = `${m.visibility / 1000} km`;
+  const when = long ? (m.night ? 'A {red:night} mission, the sight on infrared.' : 'A {blue:day} mission.') : m.night ? '{red:Night}.' : '{blue:Day}.';
+  const sky = {
+    clear: 'Skies {blue:clear}.',
+    haze: `{blue:Hazy}, {blue:${km}} to see.`,
+    mist: long ? `{red:Mist}, only {red:${km}} to see. They see less of you too.` : `{red:Mist}, {red:${km}} to see.`,
+    gusty: long ? '{red:Gusty}: expect turbulence low down.' : '{red:Gusty}.',
+  }[m.sky];
+  return `${when} ${sky} Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}, {blue:${m.tempF} F}.`;
 }
 
 // ------------------------------------------------------------------------------ sick call
@@ -569,8 +582,7 @@ export class ChecklistScreen extends Menu {
     };
     item('DO YOU KNOW YOUR COUNTERSIGN?', `A base asks {blue:${m.password}}; you answer {blue:${m.countersign}}. Get it wrong and {red:our own guns open fire}.`);
     item('DO YOU KNOW YOUR TARGETS?', `Primary {blue:${m.primary.label}} at grid {blue:${m.primary.grid}}, secondary {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`);
-    const night = this.app.ctx.settings.night;
-    item('REMEMBER THE TIME AND WEATHER', `It is a {blue:${night ? 'night' : 'day'}} mission. Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}. At {blue:${m.tempF} F} you can lift {blue:${num(maxWeight(m.tempF))} lb}.`);
+    item('REMEMBER THE TIME AND WEATHER', `${weatherText(m, true)} You can lift {blue:${num(maxWeight(m.tempF))} lb}.`);
     button(g, this.hits, { x: 6, y: 172, w: 110, h: 22 }, 'YES,', () => this.app.arming(), { sub: 'CONTINUE' });
     button(g, this.hits, { x: 204, y: 172, w: 110, h: 22 }, 'NO, RETURN', () => this.app.briefing(), { sub: 'TO BRIEFING' });
   }

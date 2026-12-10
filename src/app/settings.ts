@@ -2,6 +2,7 @@
 
 import type { FlightSettings } from '../sim/flight';
 import type { TerrainKind } from '../sim/terrain';
+import type { TimeOfDay, WeatherSetting } from '../sim/mission';
 
 const KEY = 'lowlevel.settings';
 
@@ -16,8 +17,10 @@ export interface Settings extends FlightSettings {
   classicSight: boolean;
   /** Cannon fires as long as Space is held, not in bursts of 20 (B on the pause card). */
   autoFire: boolean;
-  /** Fly the mission by night (assignment screen). */
-  night: boolean;
+  /** Day only, whatever the orders say, or night only (reality page). */
+  timeOfDay: TimeOfDay;
+  /** Clear skies always, or real weather that changes by mission (reality page). */
+  weather: WeatherSetting;
   /** Training: no damage, endless stores and fuel, crashes forgiven, nothing scored. */
   training: boolean;
   /** CLASSIC pyramid hills or RUGGED mountain ranges (assignment screen). */
@@ -30,9 +33,13 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false, terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, timeOfDay: 'orders', weather: 'real', training: false, terrain: DEFAULT_TERRAIN };
   try {
-    const s: Settings = { ...d, ...JSON.parse(store.getItem(KEY) ?? '{}') };
+    const saved = JSON.parse(store.getItem(KEY) ?? '{}');
+    // before the orders chose day or night, a player who picked night always flew at night
+    if (saved.timeOfDay === undefined && saved.night === true) saved.timeOfDay = 'night';
+    delete saved.night;
+    const s: Settings = { ...d, ...saved };
     // settings saved before RUGGED became the default carry CLASSIC without anyone choosing it
     if (!s.terrainChosen) s.terrain = DEFAULT_TERRAIN;
     return s;

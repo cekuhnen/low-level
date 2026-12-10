@@ -179,19 +179,13 @@ export class WorldView {
   private ambient = new THREE.AmbientLight(0xffffff, 1.6);
   private sun = new THREE.DirectionalLight(0xffffff, 1.9);
   private background = new THREE.Color(PAL.sky);
+  private rugged: boolean;
 
   constructor(world: World) {
     const scene = this.scene;
     scene.background = this.background;
-    // RUGGED: haze, so far ridges fade into the sky and the ranges read as layers in depth
-    if (world.heights) {
-      scene.fog = new THREE.Fog(PAL.sky, HAZE_NEAR, HAZE_FAR);
-      // past the haze everything is sky colour, so the cameras stop there and skip those tiles
-      for (const cam of [this.camera, this.tads, this.below]) {
-        cam.far = HAZE_FAR + 200;
-        cam.updateProjectionMatrix();
-      }
-    }
+    this.rugged = !!world.heights;
+    this.setVisibility(HAZE_FAR);
     scene.add(this.ambient);
     const sun = this.sun;
     sun.position.set(-0.6, 1, 0.35);
@@ -334,6 +328,20 @@ export class WorldView {
     b.up.set(Math.sin(heading), 0, -Math.cos(heading));
     b.lookAt(x, 0, z);
     b.updateProjectionMatrix();
+  }
+
+  /**
+   * How far the air is clear, metres. RUGGED always has haze, so far ridges fade into the sky and the
+   * ranges read as layers in depth; CLASSIC is drawn crisp to the horizon unless the weather closes in.
+   */
+  setVisibility(far: number) {
+    const hazy = this.rugged || far < HAZE_FAR;
+    this.scene.fog = hazy ? new THREE.Fog(this.background, Math.min(HAZE_NEAR, far * 0.15), far) : null;
+    // past the haze everything is sky colour, so the cameras stop there and skip those tiles
+    for (const cam of [this.camera, this.tads, this.below]) {
+      cam.far = hazy ? far + 200 : 30000;
+      cam.updateProjectionMatrix();
+    }
   }
 
   /** Light the world for day, night or the infrared camera. Cheap to call every frame. */

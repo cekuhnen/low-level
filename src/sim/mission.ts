@@ -9,6 +9,25 @@ import type { UnitGroup } from './units';
 
 export type EnemyLine = 1 | 2 | 3;
 
+/** Reality setting: always day, the orders decide, or always night. */
+export type TimeOfDay = 'day' | 'orders' | 'night';
+/** Reality setting: always clear skies, or weather that changes from mission to mission. */
+export type WeatherSetting = 'clear' | 'real';
+/** The weather on the day. */
+export type Sky = 'clear' | 'haze' | 'mist' | 'gusty';
+
+export const SKIES: Record<Sky, { name: string; visibility: number; sight: number; turbulence: boolean }> = {
+  clear: { name: 'clear', visibility: 17000, sight: 1, turbulence: false },
+  haze: { name: 'hazy', visibility: 9000, sight: 0.9, turbulence: false },
+  mist: { name: 'mist', visibility: 4500, sight: 0.7, turbulence: false },
+  gusty: { name: 'gusty', visibility: 14000, sight: 1, turbulence: true },
+};
+
+export interface MissionOptions {
+  time?: TimeOfDay;
+  weather?: WeatherSetting;
+}
+
 export interface Objective {
   group: number;
   /** What it is, e.g. "ARMOR". */
@@ -35,6 +54,11 @@ export interface Mission {
   /** Direction the wind blows from, degrees. */
   windFrom: number;
   tempF: number;
+  /** Flown in the dark: the sight switches to infrared, enemy eyes reach less far. */
+  night: boolean;
+  sky: Sky;
+  /** Haze limit, metres: past it everything fades into the sky. */
+  visibility: number;
 }
 
 const TASKS: Record<string, string> = {
@@ -59,7 +83,7 @@ function objective(g: UnitGroup): Objective {
   return { group: g.id, label: g.label, task: TASKS[g.label] ?? `DESTROY ${g.label}`, x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
 }
 
-export function generateMission(seed: number, world: World, groups: UnitGroup[], line: EnemyLine): Mission {
+export function generateMission(seed: number, world: World, groups: UnitGroup[], line: EnemyLine, opts: MissionOptions = {}): Mission {
   const rand = rng(seed * 7 + 1);
   const home = world.home;
   const byDistance = [...groups].sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z));
@@ -71,21 +95,40 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const rest = unlike.length > 0 ? unlike : others;
   const secondary = rest[Math.floor(rand() * Math.min(rest.length, 4))];
   const [password, countersign] = WORDS[Math.floor(rand() * WORDS.length)];
-  const hour = 5 + Math.floor(rand() * 10);
+  let hour = 5 + Math.floor(rand() * 10);
+  // time of day and weather have their own stream, so the targets stay the same whatever the settings
+  const skyRand = rng(seed * 13 + 3);
+  const time = opts.time ?? 'day';
+  const night = time === 'night' || (time === 'orders' && skyRand() < 0.3);
+  if (night) hour = (21 + Math.floor(skyRand() * 7)) % 24;
+  let kind: Sky = 'clear';
+  if (opts.weather === 'real') {
+    const r = skyRand();
+    kind = r < 0.4 ? 'clear' : r < 0.65 ? 'haze' : r < 0.8 ? 'mist' : 'gusty';
+  }
+  // drawn in the same order as before the weather existed, so old seeds give the same orders
+  const orderNo = `86-${String(100 + Math.floor(rand() * 900))}`;
+  const minutes = rand() < 0.5 ? '00' : '30';
+  const baseWind = Math.round(rand() * 18);
+  const windFrom = Math.round(rand() * 35) * 10;
+  const tempF = 38 + Math.round(rand() * 40);
   return {
     seed,
-    orderNo: `86-${String(100 + Math.floor(rand() * 900))}`,
+    orderNo,
     region: REGION,
     unit: UNIT_NAME,
     password,
     countersign,
-    hHour: `${String(hour).padStart(2, '0')}${rand() < 0.5 ? '00' : '30'}`,
+    hHour: `${String(hour).padStart(2, '0')}${minutes}`,
     primary: objective(primary),
     secondary: objective(secondary),
     line,
-    windKt: Math.round(rand() * 18),
-    windFrom: Math.round(rand() * 35) * 10,
-    tempF: 38 + Math.round(rand() * 40),
+    windKt: kind === 'gusty' ? baseWind + 12 : opts.weather === 'clear' ? Math.min(baseWind, 10) : baseWind,
+    windFrom,
+    tempF: night ? tempF - 8 : tempF,
+    night,
+    sky: kind,
+    visibility: SKIES[kind].visibility,
   };
 }
 
