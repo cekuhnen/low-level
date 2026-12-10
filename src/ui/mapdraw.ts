@@ -173,6 +173,27 @@ export function drawHeliMarker(g: Gfx, x: number, y: number, heading: number, co
   g.poly([p(0, size + 1), p(140, size), p(220, size)], color);
 }
 
+/**
+ * A top-down helicopter for the cockpit map: fuselage, stub wings, tail boom and a four-blade
+ * rotor that turns with the clock. `len` is nose-to-tail-rotor in logical pixels, so the
+ * caller can grow it as the map zooms in.
+ */
+export function drawHeliSprite(g: Gfx, x: number, y: number, heading: number, color: string, len: number, clock: number) {
+  const hd = (heading * 180) / Math.PI;
+  const p = (deg: number, r: number) => g.polar(x, y, r * len, hd + deg);
+  const w = Math.max(0.5, len / 14);
+  // body sits ahead of the rotor mast, boom runs back to the tail rotor
+  g.poly([p(0, 0.32), p(35, 0.12), p(150, 0.14), p(210, 0.14), p(325, 0.12)], color);
+  g.line(...p(0, 0), ...p(180, 0.62), color, w * 1.5);
+  g.line(...p(80, 0.13), ...p(280, 0.13), color, w * 1.5);
+  const [tx, ty] = p(180, 0.62);
+  const tail = (deg: number) => g.polar(tx, ty, len * 0.1, hd + deg);
+  g.line(...tail(90), ...tail(270), color, w);
+  // the rotor steps round a few times a second, like a sprite
+  const spin = Math.floor(clock * 16) * 22.5;
+  for (const a of [0, 90]) g.line(...p(spin + a, 0.42), ...p(spin + a + 180, 0.42), color, w);
+}
+
 export function drawCross(g: Gfx, x: number, y: number, r: number, color: string) {
   g.line(x - r, y, x + r, y, color, 1);
   g.line(x, y - r, x, y + r, color, 1);

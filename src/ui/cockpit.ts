@@ -13,7 +13,7 @@ import { drawCockpitHud, drawTargeting, LOCK_SHADES } from './hud';
 import { AIRSPEED, ALTIMETER, ATTITUDE, BAR_SLOTS, CLOCK_BOX, COMPASS, DAMAGE_STRIP, LAMP_I, LAMP_R, MFD_SCREEN, MFD_TITLE, KEYPAD_DISPLAY, NAV_BOX, STORES, THREAT, VIEW_CENTRE_Y, VSI, type Dial } from './cockpitLayout';
 import { wrapText } from './font';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
-import { drawCross, drawHeliMarker, drawTerrainMap, drawTroops, toScreen, type MapTroop } from './mapdraw';
+import { drawCross, drawHeliSprite, drawTerrainMap, drawTroops, toScreen, type MapTroop } from './mapdraw';
 
 export { VIEW_CENTRE_Y };
 
@@ -413,7 +413,11 @@ function drawMfd(g: Gfx, s: CockpitState) {
     g.clip(r.x, r.y, r.w, r.h, () => {
       const [ix, iy] = toScreen(v, s.insX, s.insZ);
       drawCross(g, ix, iy, 3, PAL.red);
-      drawHeliMarker(g, r.x + r.w / 2, r.y + r.h / 2, h.heading, PAL.white, 3);
+      // the helicopter grows as the map zooms in: about 22 px long at 4 m per pixel, 6 at 60
+      const len = Math.min(22, Math.max(6, 44 / Math.sqrt(s.mapScale)));
+      const mx = r.x + r.w / 2, my = r.y + r.h / 2;
+      drawHeliSprite(g, mx + 0.7, my + 0.7, h.heading, PAL.black, len, s.clock);
+      drawHeliSprite(g, mx, my, h.heading, PAL.white, len, s.clock);
     });
   } else {
     g.rect(r.x, r.y, r.w, r.h, '#031008');

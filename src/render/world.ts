@@ -122,8 +122,8 @@ function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
   return g;
 }
 
-/** The target camera's half-height in target radii: 1.4 makes the target fill about 70%. */
-const TADS_FRAME = 1.4;
+/** The target camera's half-height in target radii: 0.8 makes the target fill most of the screen's width, as in 1989. */
+const TADS_FRAME = 0.8;
 
 /**
  * How the world is lit: day; night (moonlight: unlit colours darkened and blued, lights
@@ -300,8 +300,8 @@ export class WorldView {
   }
 
   /**
-   * Point the target camera from the cockpit at a target, zoomed so it fills about 70% of the
-   * screen's height; with no target, look along the line of sight at a fixed zoom.
+   * Point the target camera from the cockpit at a target, zoomed so it fills most of the
+   * screen's width; with no target, look along the line of sight at a fixed zoom.
    * Call after updateCamera.
    */
   updateTads(target: [number, number, number] | null, size: number, aspect: number) {
