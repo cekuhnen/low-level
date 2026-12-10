@@ -2,7 +2,7 @@
 // on each wing station, and small weapon icons. Drawn in "square" units (equal on screen
 // across and down) and squashed into logical pixels, which are 1.2x taller than wide.
 
-import { MAX_FUEL, MAX_ROUNDS, type Pod } from '../../sim/loadout';
+import { MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, type Pod } from '../../sim/loadout';
 import { PIXEL_ASPECT, type Gfx } from '../gfx';
 import type { Box } from '../widgets';
 
@@ -184,51 +184,79 @@ function tank(g: Gfx, v: AirframeView, x: number, y: number, w: number, h: numbe
 export interface ArmingLoad extends AirframeLoad {
   rounds: number;
   fuel: number;
+  chaff: number;
+  flares: number;
 }
 
 /**
  * Draw the helicopter from below, as the armourer sees it: the gun under the nose, the wheels,
- * and the ammo bay and two fuel cells cut away to show how full they are. The view is mirrored
+ * the ammo bay, two fuel cells and the chaff and flare dispensers cut away to show how full they are. The view is mirrored
  * against the top one, so the tail rotor sits on the left. Returns station click boxes.
  */
 export function drawAirframeUnder(g: Gfx, v: AirframeView, load: ArmingLoad, pick: Station | null, clock = 0): Record<Station, Box[]> {
   // the rotor is above the aircraft, so behind everything from here
   rotor(g, v, false);
-  // tail
-  rect(g, v, -17, 186, 34, 8, C.belly, C.line); // stabiliser
-  shape(g, v, [[-4, 128], [4, 128], [2.6, 204], [-2.6, 204]], C.belly, C.line); // boom
-  rect(g, v, -1.2, 176, 2.4, 32, C.bodyLo); // fin, edge on
-  rect(g, v, -4.2, 178, 1.2, 28, C.bodyHi); // tail rotor, edge on, on this side from below
-  // tail wheel
-  rect(g, v, -0.6, 168, 1.2, 6, C.line);
-  rect(g, v, -1.4, 172, 2.8, 5, C.tire, C.line);
-  // engines
-  pair(g, v, [[10, 70], [19, 73], [21, 112], [17, 124], [11, 122]], C.belly, C.line);
-  pair(g, v, [[14, 118], [19, 118], [17, 124], [12, 123]], '#2a2a30');
-  // stub wings
+
+  // --- tail: wide stabilator at the very end, the fin edge on, the tail rotor on the
+  // aircraft's left, which is our right from below; the tail wheel under the fin
+  pair(g, v, [[1, 189], [23, 191], [23, 199], [1, 200]], C.belly, C.line); // stabilator
+  shape(g, v, [[-4.5, 130], [4.5, 130], [2.4, 198], [1.6, 206], [-1.6, 206], [-2.4, 198]], C.belly, C.line); // boom
+  rect(g, v, -0.6, 140, 1.2, 46, C.bodyLo); // spine strake
+  rect(g, v, 3.2, 186, 1.4, 22, C.bodyHi, C.line); // tail rotor, edge on
+  rect(g, v, -1, 180, 2, 6, C.line); // tail wheel strut
+  rect(g, v, -2.8, 184, 5.6, 9, C.tire, C.line);
+  rect(g, v, -0.8, 185.5, 1.6, 6, C.bodyLo);
+
+  // --- engine nacelles high on the sides; the Black Hole exhausts splay outward at the back
+  pair(g, v, [[11, 68], [17, 69], [20, 76], [20, 114], [17, 121], [11, 121]], C.body, C.line);
+  pair(g, v, [[17, 114], [21, 117], [26, 128], [22, 131], [16, 121]], C.bodyLo, C.line);
+  pair(g, v, [[22.5, 125], [25, 128.5], [22.5, 130], [20.5, 127]], '#1c1c22');
+
+  // --- stub wings across the middle
   pair(g, v, [[10, 84], [46, 86], [46, 95], [10, 98]], C.body, C.line);
-  // main gear: struts out from the sponsons, wheels
-  pair(g, v, [[9, 74], [15, 75], [15, 77], [9, 77]], C.bodyLo, C.line);
-  pair(g, v, [[13, 68], [17, 68], [17, 82], [13, 82]], C.tire, C.line);
-  // fuselage belly with the side sponsons
-  shape(g, v, [[-6, 12], [6, 12], [9, 26], [12, 44], [12, 110], [11, 118], [7, 132], [-7, 132], [-11, 118], [-12, 110], [-12, 44], [-9, 26]], C.belly, C.line);
-  pair(g, v, [[9, 46], [11, 46], [11, 108], [9, 108]], C.bodyLo);
-  // ammo magazine and the two fuel cells
-  tank(g, v, -5, 32, 10, 15, load.rounds / MAX_ROUNDS);
+  pair(g, v, [[12, 92], [46, 92.5], [46, 93.5], [12, 94]], C.bodyLo);
+
+  // --- main gear: trailing legs from the cockpit sponsons, wheels outboard
+  pair(g, v, [[12, 44], [17, 47], [17, 51], [12, 50]], C.bodyLo, C.line);
+  pair(g, v, [[15, 44], [21, 44], [21, 62], [15, 62]], C.tire, C.line);
+  pair(g, v, [[17, 47], [19, 47], [19, 59], [17, 59]], C.bodyLo); // hub
+
+  // --- fuselage: narrow nose, then the boxy avionics sponsons along the cockpits, then
+  // the aft body tapering into the boom
+  const hull: [number, number][] = [
+    [5, 6], [7, 12], [7.5, 24], [9, 28], [13, 32], [13.5, 40], [13.5, 76], [12, 84],
+    [11.5, 104], [10, 116], [7, 126], [5, 132],
+  ];
+  shape(g, v, [...hull, ...hull.slice().reverse().map(([x, y]): [number, number] => [-x, y])], C.belly, C.line);
+  // sponson bays as separate panels, and a keel line down the middle
+  pair(g, v, [[8.5, 30], [13, 33], [13, 76], [8.5, 80]], C.body, C.line);
+  pair(g, v, [[9.5, 40], [12, 40], [12, 41], [9.5, 41]], C.line);
+  pair(g, v, [[9.5, 60], [12, 60], [12, 61], [9.5, 61]], C.line);
+  rect(g, v, -0.4, 8, 0.8, 120, C.bodyLo);
+
+  // --- ammo magazine, the two fuel cells, the decoy dispensers: cut away to show the load
+  tank(g, v, -5.5, 36, 11, 14, load.rounds / MAX_ROUNDS);
   const fuel = load.fuel / MAX_FUEL;
-  tank(g, v, -6, 52, 12, 26, fuel);
-  tank(g, v, -6, 100, 12, 24, fuel);
-  // the ammo chute from magazine to gun
-  rect(g, v, -1, 26, 2, 6, C.bodyLo, C.line);
-  // nose sight turret, then the chin gun under it, nearer to us
-  const [nx, ny] = P(v, 0, 9);
-  g.circle(nx, ny, 5 * v.s, C.bodyLo, C.line, 0.6);
-  g.circle(nx + 1.5 * v.s, ny - 1 * v.s, 1.4 * v.s, C.glassHi);
-  rect(g, v, -0.9, 6, 1.8, 20, C.line);
-  rect(g, v, -0.4, 6.5, 0.8, 18, C.bodyHi);
-  rect(g, v, -1.4, 4, 2.8, 3, C.bodyLo, C.line); // muzzle
-  const [gx, gy] = P(v, 0, 25);
-  g.circle(gx, gy, 3.6 * v.s, C.body, C.line, 0.6);
+  tank(g, v, -6.5, 55, 13, 25, fuel);
+  tank(g, v, -6.5, 100, 13, 22, fuel);
+  rect(g, v, -11, 124, 22, 2.5, C.bodyLo, C.line); // dispenser mounting
+  tank(g, v, -11, 126, 6, 11, load.chaff / MAX_CARTRIDGES); // chaff, our left
+  tank(g, v, 5, 126, 6, 11, load.flares / MAX_CARTRIDGES); // flares, our right
+  rect(g, v, -1, 30, 2, 6, C.bodyLo, C.line); // ammo chute to the gun
+
+  // --- the TADS sight turret: a wide drum across the nose with a sensor window each side
+  shape(g, v, [[-4, -1], [4, -1], [7, 2], [7, 9], [5, 11], [-5, 11], [-7, 9], [-7, 2]], C.bodyLo, C.line);
+  rect(g, v, -6.5, 3, 2.5, 5, C.glass, C.line);
+  rect(g, v, 4, 3, 2.5, 5, C.glass, C.line);
+  rect(g, v, 4.5, 3.5, 1, 2, C.glassHi);
+
+  // --- the M230 chain gun on its turret under the front cockpit, barrel forward
+  rect(g, v, -1.6, 9, 3.2, 21, C.line);
+  rect(g, v, -0.7, 10, 1.4, 19, C.bodyHi);
+  rect(g, v, -2.3, 7, 4.6, 4, C.bodyLo, C.line); // muzzle
+  const [gx, gy] = P(v, 0, 30);
+  g.circle(gx, gy, 5.5 * v.s, C.body, C.line, 0.6);
+  g.circle(gx, gy, 2.6 * v.s, C.bodyLo);
 
   return stores(g, v, load, pick, clock);
 }
