@@ -4,6 +4,7 @@
 // after them with normal depth testing.
 
 import * as THREE from 'three';
+import { frameModel } from './tadsFrame';
 import { PAL } from './palette';
 import type { Heli } from '../sim/flight';
 import { CombatView, EYE_LAYER } from './combatView';
@@ -122,9 +123,8 @@ function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
   return g;
 }
 
-/** The target camera's half-height in target radii: 0.8 makes the target fill most of the screen's width, as in 1989. */
+/** The target camera's half-height in target radii, used when there is no model to frame. */
 const TADS_FRAME = 0.8;
-
 /**
  * How the world is lit: day; night (moonlight: unlit colours darkened and blued, lights
  * turned down, while tracers, flames and fire keep glowing); or the target camera's
@@ -300,23 +300,29 @@ export class WorldView {
   }
 
   /**
-   * Point the target camera from the cockpit at a target, zoomed so it fills most of the
-   * screen's width; with no target, look along the line of sight at a fixed zoom.
-   * Call after updateCamera.
+   * Point the target camera from the cockpit at a target. With the target's model it zooms so
+   * the model, as seen from here, fills most of the screen's width (or most of its height, for
+   * a target seen nose on); without, it frames the hit sphere. With no target it looks along
+   * the line of sight at a fixed zoom. Call after updateCamera.
    */
-  updateTads(target: [number, number, number] | null, size: number, aspect: number) {
+  updateTads(target: [number, number, number] | null, size: number, aspect: number, obj?: THREE.Object3D) {
     const t = this.tads;
     t.position.copy(this.camera.position);
     t.aspect = aspect;
-    if (target) {
-      const d = t.position.distanceTo(new THREE.Vector3(...target));
-      t.up.set(0, 1, 0);
-      t.lookAt(target[0], target[1], target[2]);
-      t.fov = Math.min(25, Math.max(0.15, (2 * Math.atan((size * TADS_FRAME) / Math.max(1, d)) * 180) / Math.PI));
-    } else {
+    if (!target) {
       t.quaternion.copy(this.camera.quaternion);
       t.fov = 6;
+      t.updateProjectionMatrix();
+      return;
     }
+    t.up.set(0, 1, 0);
+    let tanHalf = obj ? frameModel(t, obj, aspect) : 0;
+    if (tanHalf === 0) {
+      t.lookAt(target[0], target[1], target[2]);
+      const d = t.position.distanceTo(new THREE.Vector3(...target));
+      tanHalf = (size * TADS_FRAME) / Math.max(1, d);
+    }
+    t.fov = Math.min(25, Math.max(0.04, (2 * Math.atan(tanHalf) * 180) / Math.PI));
     t.updateProjectionMatrix();
   }
 

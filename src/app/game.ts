@@ -737,7 +737,7 @@ export class Game {
     const id = cb.lock ?? cb.candidate;
     const seen = id !== null ? cb.units[id] : null;
     if (!hud && this.look === 0 && this.crtMode === 'tads') {
-      this.view.updateTads(seen ? unitCentre(seen) : null, seen ? UNIT_TYPES[seen.kind].radius : 0, d.aspect(MFD_SCREEN));
+      this.view.updateTads(seen ? unitCentre(seen) : null, seen ? UNIT_TYPES[seen.kind].radius : 0, d.aspect(MFD_SCREEN), id !== null ? this.view.combat.unitObject(id) : undefined);
       // by night the target camera sees in the infrared
       if (this.night) this.view.setLook('flir');
       d.renderInset(this.view.scene, this.view.tads, MFD_SCREEN);

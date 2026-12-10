@@ -306,6 +306,11 @@ export class CombatView {
     });
   }
 
+  /** The model drawn for unit `i`, for the target camera to frame. */
+  unitObject(i: number): THREE.Object3D | undefined {
+    return this.unitMeshes[i];
+  }
+
   /** Replace all unit models (new flight). */
   setUnits(units: Unit[]) {
     for (const m of this.unitMeshes) this.group.remove(m);
