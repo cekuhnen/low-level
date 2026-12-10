@@ -27,6 +27,59 @@ export function toWorld(v: MapView, sx: number, sy: number): [number, number] {
   return [v.cx + (sx - v.x - v.w / 2) * v.scale, v.cz + (sy - v.y - v.h / 2) * v.scale * PIXEL_ASPECT];
 }
 
+// RUGGED relief on the map: height bands in the hill colour, darker and then white with height
+const RELIEF_COLS = ['#d8b878', '#d4a060', '#c08850', '#a87040', '#8c5c38', '#ececec'];
+const RELIEF_STEP = 100;
+
+interface ReliefRun {
+  x: number;
+  z: number;
+  w: number;
+  l: number;
+  band: number;
+}
+
+const reliefCache = new WeakMap<World, ReliefRun[]>();
+
+/** The height grid as runs of same-band cells along each row, worked out once per world. */
+function reliefRuns(world: World): ReliefRun[] {
+  const cached = reliefCache.get(world);
+  if (cached) return cached;
+  const f = world.heights!;
+  const runs: ReliefRun[] = [];
+  const row = f.n + 1;
+  for (let j = 0; j < f.n; j++) {
+    let start = -1, band = -1;
+    for (let i = 0; i <= f.n; i++) {
+      let b = -1;
+      if (i < f.n) {
+        const k = j * row + i;
+        const mean = (f.h[k] + f.h[k + 1] + f.h[k + row] + f.h[k + row + 1]) / 4;
+        b = mean < 8 ? -1 : Math.min(RELIEF_COLS.length - 1, Math.floor(mean / RELIEF_STEP));
+      }
+      if (b !== band) {
+        if (band >= 0) runs.push({ x: f.x0 + start * f.cell, z: f.z0 + j * f.cell, w: (i - start) * f.cell, l: f.cell, band });
+        start = i;
+        band = b;
+      }
+    }
+  }
+  reliefCache.set(world, runs);
+  return runs;
+}
+
+function drawRelief(g: Gfx, world: World, v: MapView) {
+  const [vx1, vz1] = toWorld(v, v.x, v.y);
+  const [vx2, vz2] = toWorld(v, v.x + v.w, v.y + v.h);
+  for (const r of reliefRuns(world)) {
+    if (r.x > vx2 || r.x + r.w < vx1 || r.z > vz2 || r.z + r.l < vz1) continue;
+    const [x1, y1] = toScreen(v, r.x, r.z);
+    const [x2, y2] = toScreen(v, r.x + r.w, r.z + r.l);
+    // a hair of overlap so neighbouring rows leave no seams
+    g.rect(x1, y1, x2 - x1 + 0.3, y2 - y1 + 0.3, RELIEF_COLS[r.band]);
+  }
+}
+
 export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
   g.clip(v.x, v.y, v.w, v.h, () => {
     g.rect(v.x, v.y, v.w, v.h, bg);
@@ -41,6 +94,7 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string) {
     const lw = Math.max(0.6, Math.min(2, 30 / v.scale));
     for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.river, lw * 1.3);
     for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
+    if (world.heights) drawRelief(g, world, v);
     for (const hill of world.hills) {
       const pts = hill.verts.map(([x, z]) => toScreen(v, x, z));
       g.poly(pts, PAL.hill);

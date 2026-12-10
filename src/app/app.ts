@@ -50,10 +50,18 @@ export class App {
     const input = new Input(window, display.overlay, (x, y) => display.toLogical(x, y));
     const sound = new Sound();
     sound.setEnabled(settings.sound);
-    const world = generateWorld(WORLD_SEED);
+    const world = generateWorld(WORLD_SEED, settings.terrain);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.roster = loadRoster(localStorage);
     this.screen = new TitleScreen(this);
+  }
+
+  /** Rebuild the sector and its 3D view after the terrain setting changes. */
+  rebuildWorld() {
+    const ctx = this.ctx;
+    ctx.view.dispose();
+    ctx.world = generateWorld(WORLD_SEED, ctx.settings.terrain);
+    ctx.view = new WorldView(ctx.world);
   }
 
   saveRoster() {

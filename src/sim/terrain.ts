@@ -1,6 +1,7 @@
-// The battle sector: flat ground with pyramid hills, roads, rivers, fields,
-// a friendly helibase and scattered buildings. Everything is generated from a
-// seed so the same seed always gives the same map.
+// The battle sector: flat ground with pyramid hills (CLASSIC) or connected mountain
+// ranges on a height grid (RUGGED), roads, rivers, fields, a friendly helibase and
+// scattered buildings. Everything is generated from a seed so the same seed always
+// gives the same map.
 //
 // Coordinates: x = east, z = south (three.js convention), y = up, metres.
 // North is -z. The sector is 14.4 km square (about 80 square miles) centred
@@ -8,6 +9,9 @@
 
 import { DEG, clamp, rng } from './math';
 import { addScenery, type Scenery } from './scenery';
+import { buildRugged, fieldHeight, sampleField, type Heightfield } from './heightfield';
+
+export type TerrainKind = 'classic' | 'rugged';
 
 export const SECTOR = 14400;
 export const HALF = SECTOR / 2;
@@ -77,6 +81,8 @@ export interface World {
   home: Base;
   grid: Map<number, Hill[]>;
   scenery: Scenery;
+  /** RUGGED: the mountain height grid. Null for CLASSIC, where the hills are the relief. */
+  heights?: Heightfield | null;
 }
 
 export interface Ground {
@@ -171,6 +177,7 @@ function inBuilding(b: Building, x: number, z: number): boolean {
 
 /** Height of the hills alone at (x, z), ignoring buildings. Cheap; used for line of sight. */
 export function terrainHeight(world: World, x: number, z: number): number {
+  if (world.heights) return fieldHeight(world.heights, x, z);
   let h = 0;
   const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
   if (list) for (const hill of list) h = Math.max(h, hillHeight(hill, x, z).h);
@@ -180,6 +187,11 @@ export function terrainHeight(world: World, x: number, z: number): number {
 export function groundAt(world: World, x: number, z: number): Ground {
   let h = 0;
   let slope = 0;
+  if (world.heights) {
+    const s = sampleField(world.heights, x, z);
+    h = s.h;
+    slope = Math.atan(Math.hypot(s.gx, s.gz));
+  }
   const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
   if (list) {
     for (const hill of list) {
@@ -230,7 +242,7 @@ function wander(rand: () => number, start: XZ, heading: number, step: number, tu
   return { pts, width };
 }
 
-export function generateWorld(seed: number): World {
+export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): World {
   const rand = rng(seed);
   const home: Base = { name: 'HOME BASE', x: -600, z: 4200, w: 260, l: 200, friendly: true, forward: false };
   // two forward bases nearer the front, west and east; their own random stream so the
@@ -322,17 +334,36 @@ export function generateWorld(seed: number): World {
   roads.push(wander(rand, [-HALF - 400, 2500 - rand() * 6000], 90 * DEG, 600, 0.3, 8));
   roads.push(wander(rand, [HALF + 400, -3000 + rand() * 3000], 260 * DEG, 600, 0.3, 8));
 
-  // Fields
+  // RUGGED: the same rivers, roads and bases, but mountain ranges on a height grid instead of
+  // the pyramids. The hills are still generated above so the random stream, and with it the
+  // rest of the map, stays the same as CLASSIC.
+  let heights: Heightfield | null = null;
+  if (terrain === 'rugged') {
+    hills.length = 0;
+    grid.clear();
+    heights = buildRugged(seed, SECTOR, 1200, {
+      strips: [
+        ...rivers.map((r) => ({ pts: r.pts, flat: r.width / 2 + 110, ramp: 650 })),
+        ...roads.map((r) => ({ pts: r.pts, flat: r.width / 2 + 90, ramp: 520 })),
+      ],
+      spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 450 : 800, ramp: 700 })),
+    });
+  }
+  const sloped = (x: number, z: number) => heights !== null && fieldHeight(heights, x, z) > 0;
+
+  // Fields (on RUGGED, only where the ground is level all over)
   const fields: Field[] = [];
   for (let i = 0; i < 60; i++) {
     const cx = (rand() - 0.5) * SECTOR;
     const cz = (rand() - 0.5) * SECTOR;
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
-    fields.push({ cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) });
+    const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
+    if (heights && fieldCorners(f).some(([x, z]) => sloped(x, z))) continue;
+    fields.push(f);
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
   for (let c = 0; c < 14; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
@@ -347,4 +378,15 @@ export function generateWorld(seed: number): World {
   }
   world.scenery = addScenery(world);
   return world;
+}
+
+/** A field's corners and centre, for checking it lies on level ground. */
+function fieldCorners(f: Field): XZ[] {
+  const c = Math.cos(f.rot), s = Math.sin(f.rot);
+  const pts: XZ[] = [[f.cx, f.cz]];
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const px = (a * f.w) / 2, pz = (b * f.l) / 2;
+    pts.push([f.cx + px * c - pz * s, f.cz + px * s + pz * c]);
+  }
+  return pts;
 }

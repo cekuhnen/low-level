@@ -458,3 +458,15 @@ describe('chain gun dispersion', () => {
     expect(gunSigma(50) * 50).toBeLessThan(0.1);
   });
 });
+
+describe('rugged terrain and the enemy', () => {
+  it('parks every unit on level ground, and mountains block the view between some of them', () => {
+    const world = generateWorld(1986, 'rugged');
+    const c = createCombat(world, 3);
+    for (const u of c.units) expect(terrainHeight(world, u.x, u.z)).toBe(0);
+    // looking 20 m up from the home base toward every unit, at least one is behind a mountain
+    const eye: [number, number, number] = [world.home.x, 20, world.home.z];
+    const hidden = c.units.filter((u) => !lineOfSight(world, eye, [u.x, 2, u.z]));
+    expect(hidden.length).toBeGreaterThan(0);
+  });
+});

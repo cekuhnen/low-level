@@ -249,7 +249,7 @@ export class RosterScreen extends Menu {
 
 export class SummaryScreen extends Menu {
   private row = 0;
-  private static ROWS = 6;
+  private static ROWS = 7;
 
   protected key(code: string) {
     const app = this.app;
@@ -267,9 +267,13 @@ export class SummaryScreen extends Menu {
       if (this.row === 0) app.roster.style = cycle(STYLES, app.roster.style, dir);
       if (this.row === 1) s.realisticFlight = !s.realisticFlight;
       if (this.row === 2) s.realisticLanding = !s.realisticLanding;
-      if (this.row === 3) app.roster.line = cycle([3, 2, 1] as EnemyLine[], app.roster.line, dir);
-      if (this.row === 4) s.night = !s.night;
-      if (this.row === 5) s.training = !s.training;
+      if (this.row === 3) {
+        s.terrain = s.terrain === 'classic' ? 'rugged' : 'classic';
+        app.rebuildWorld();
+      }
+      if (this.row === 4) app.roster.line = cycle([3, 2, 1] as EnemyLine[], app.roster.line, dir);
+      if (this.row === 5) s.night = !s.night;
+      if (this.row === 6) s.training = !s.training;
       saveSettings(s);
       app.saveRoster();
     }
@@ -291,14 +295,15 @@ export class SummaryScreen extends Menu {
       ['STYLE', STYLE_NAMES[app.roster.style], 'HOW FAR YOU PUT YOUR NECK OUT'],
       ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND, TRIM, ROCKET AIM, LONG AAA' : 'THE CRAFT HOLDS ITSELF STEADY'],
       ['LANDING', s.realisticLanding ? 'REALISTIC' : 'EASY', s.realisticLanding ? 'LAND GENTLY OR BREAK THE GEAR' : 'FIRM LANDINGS ARE FORGIVEN'],
+      ['TERRAIN', s.terrain === 'rugged' ? 'RUGGED' : 'CLASSIC', s.terrain === 'rugged' ? 'RIDGES AND VALLEYS TO HIDE IN' : 'OPEN COUNTRY WITH PYRAMID HILLS'],
       ['ENEMY', `${LINE_NAMES[app.roster.line]} UNITS`, app.roster.line === 1 ? 'ELITE CREWS, QUICK TO TRACK YOU' : app.roster.line === 2 ? 'TRAINED CREWS' : 'RESERVISTS, SLOW TO REACT'],
       ['TIME', s.night ? 'NIGHT' : 'DAY', s.night ? 'DARK OUTSIDE; TADS SEES IN INFRARED' : 'GOOD VISIBILITY, FOR THEM TOO'],
       ['TRAINING', s.training ? 'ON' : 'OFF', s.training ? 'NO DAMAGE, NO CRASHES, ENDLESS STORES' : 'A REAL MISSION, SCORED'],
     ];
     rows.forEach(([label, value, note], i) => {
-      const y = 68 + i * 17;
+      const y = 67 + i * 15;
       const sel = i === this.row;
-      if (sel) g.rect(30, y - 2, 260, 16, '#203868');
+      if (sel) g.rect(30, y - 2, 260, 15, '#203868');
       g.text(label, 40, y, sel ? PAL.yellow : DIM);
       g.text(sel ? `< ${value} >` : value, 130, y, PAL.white);
       g.text(note, 130, y + 9, DIM, 'small');

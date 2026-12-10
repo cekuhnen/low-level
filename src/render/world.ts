@@ -9,6 +9,7 @@ import type { Heli } from '../sim/flight';
 import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
 import { addSceneryMeshes } from './sceneryView';
+import type { Heightfield } from '../sim/heightfield';
 
 const EYE_HEIGHT = 2.4;
 
@@ -62,6 +63,57 @@ function buildingMesh(b: Building): THREE.Object3D {
   group.position.set(b.x, 0, b.z);
   group.rotation.y = -b.rot;
   return group;
+}
+
+// RUGGED mountain colours by height (metres) and the rock that shows on steep faces
+const BANDS: [number, string][] = [
+  [45, '#3f9c36'],
+  [130, '#5a8c32'],
+  [240, '#7c8238'],
+  [360, '#8a6e44'],
+  [480, '#7e7468'],
+  [560, '#9a968e'],
+  [Infinity, '#e6e8ee'],
+];
+const ROCK = new THREE.Color('#7a6a5a');
+
+/** One flat-shaded triangle per half cell, coloured by height and steepness; level cells are left to the ground plane. */
+function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const row = f.n + 1;
+  const bands = BANDS.map(([top, c]) => [top, new THREE.Color(c)] as const);
+  const c = new THREE.Color();
+  const tri = (ax: number, az: number, ah: number, bx: number, bz: number, bh: number, cx: number, cz: number, ch: number) => {
+    pos.push(ax, ah, az, bx, bh, bz, cx, ch, cz);
+    const mean = (ah + bh + ch) / 3;
+    // steepness from the face normal
+    const ux = bx - ax, uy = bh - ah, uz = bz - az, vx = cx - ax, vy = ch - ah, vz = cz - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const steep = 1 - Math.abs(ny) / Math.hypot(nx, ny, nz);
+    const band = bands.find(([top]) => mean < top)!;
+    c.copy(band[1]);
+    // steep faces below the snow turn to bare rock
+    if (mean < 560) c.lerp(ROCK, Math.min(0.7, Math.max(0, (steep - 0.35) * 2)));
+    // a faint per-facet shimmer so large slopes do not look painted
+    const k = 0.94 + 0.12 * (((Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453) % 1 + 1) % 1);
+    c.multiplyScalar(k);
+    for (let i = 0; i < 3; i++) col.push(c.r, c.g, c.b);
+  };
+  for (let j = 0; j < f.n; j++) {
+    for (let i = 0; i < f.n; i++) {
+      const a = f.h[j * row + i], b = f.h[j * row + i + 1], cc = f.h[(j + 1) * row + i], d = f.h[(j + 1) * row + i + 1];
+      const x1 = f.x0 + i * f.cell, x2 = x1 + f.cell, z1 = f.z0 + j * f.cell, z2 = z1 + f.cell;
+      // the a-d diagonal, matching the height lookup; wound so the faces look up
+      if (a > 0 || d > 0 || b > 0) tri(x1, z1, a, x2, z2, d, x2, z1, b);
+      if (a > 0 || cc > 0 || d > 0) tri(x1, z1, a, x1, z2, cc, x2, z2, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 /** The target camera's half-height in target radii: 1.4 makes the target fill about 70%. */
@@ -177,12 +229,30 @@ export class WorldView {
     hills.renderOrder = 0;
     scene.add(hills);
 
+    if (world.heights) {
+      const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const mountains = new THREE.Mesh(ruggedGeometry(world.heights), mat);
+      mountains.renderOrder = 0;
+      scene.add(mountains);
+    }
+
     for (const b of world.buildings) {
       if (b.kind !== 'house' && b.kind !== 'block' && b.kind !== 'church') scene.add(buildingMesh(b));
     }
     addSceneryMeshes(scene, world);
     this.combat = new CombatView(scene);
     this.camera.layers.enable(EYE_LAYER);
+  }
+
+  /** Free the GPU buffers when this view is replaced (the terrain setting changed). */
+  dispose() {
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      const mat = m.material;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose();
+    });
   }
 
   /**

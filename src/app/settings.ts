@@ -1,6 +1,7 @@
 // Player settings kept between sessions in local storage.
 
 import type { FlightSettings } from '../sim/flight';
+import type { TerrainKind } from '../sim/terrain';
 
 const KEY = 'lowlevel.settings';
 
@@ -19,10 +20,12 @@ export interface Settings extends FlightSettings {
   night: boolean;
   /** Training: no damage, endless stores and fuel, crashes forgiven, nothing scored. */
   training: boolean;
+  /** CLASSIC pyramid hills or RUGGED mountain ranges (assignment screen). */
+  terrain: TerrainKind;
 }
 
 export function loadSettings(): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, night: false, training: false, terrain: 'classic' };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {
