@@ -1,4 +1,4 @@
-// Our own top-down drawing of the AH-64A for the arming and damage screens, with what hangs
+// Our own drawing of the AH-64A seen from below, for the arming and damage screens, with what hangs
 // on each wing station, and small weapon icons. Drawn in "square" units (equal on screen
 // across and down) and squashed into logical pixels, which are 1.2x taller than wide.
 
@@ -121,40 +121,8 @@ export interface AirframeLoad {
   sidewinders: boolean;
 }
 
-/** Draw the helicopter from above. Returns the click box of each station pair (both sides). */
-export function drawAirframeTop(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Station | null, clock = 0): Record<Station, Box[]> {
-  // tail first, then the body over it
-  rect(g, v, -17, 186, 34, 8, C.body, C.line); // stabiliser
-  shape(g, v, [[-4, 128], [4, 128], [2.6, 204], [-2.6, 204]], C.body, C.line); // boom
-  rect(g, v, -1.2, 176, 2.4, 32, C.bodyLo); // fin seen from above
-  rect(g, v, 3, 178, 1.2, 28, C.bodyHi); // tail rotor, edge on
-  // engines behind the wings
-  pair(g, v, [[10, 70], [19, 73], [21, 112], [17, 124], [11, 122]], C.body, C.line);
-  pair(g, v, [[14, 118], [19, 118], [17, 124], [12, 123]], '#2a2a30');
-  // stub wings
-  pair(g, v, [[10, 84], [46, 86], [46, 95], [10, 98]], C.bodyHi, C.line);
-  // fuselage
-  shape(g, v, [[-6, 12], [6, 12], [9, 26], [10, 60], [11, 118], [7, 132], [-7, 132], [-11, 118], [-10, 60], [-9, 26]], C.body, C.line);
-  rect(g, v, -2, 64, 4, 60, C.bodyHi);
-  // tandem canopy: gunner in front, pilot behind and higher
-  shape(g, v, [[-5, 22], [5, 22], [6, 40], [-6, 40]], C.glass, C.line);
-  shape(g, v, [[-6, 43], [6, 43], [7, 61], [-7, 61]], C.glass, C.line);
-  rect(g, v, -3, 25, 2, 10, C.glassHi);
-  rect(g, v, -4, 46, 2, 11, C.glassHi);
-  // nose sight turret
-  const [nx, ny] = P(v, 0, 9);
-  g.circle(nx, ny, 5 * v.s, C.bodyLo, C.line, 0.6);
-  g.circle(nx - 1.5 * v.s, ny - 1 * v.s, 1.4 * v.s, C.glassHi);
-
-  const boxes = stores(g, v, load, pick, clock);
-
-  // main rotor last, see-through, crossing the whole drawing
-  rotor(g, v, true);
-  return boxes;
-}
-
-/** The four blades, see-through; with a hub only when it faces us (seen from above). */
-function rotor(g: Gfx, v: AirframeView, hub: boolean) {
+/** The four blades, see-through; the hub is hidden behind the body from below. */
+function rotor(g: Gfx, v: AirframeView) {
   const [hx, hy] = P(v, 0, 76);
   for (const deg of [45, 135, 225, 315]) {
     const a = (deg * Math.PI) / 180;
@@ -166,9 +134,6 @@ function rotor(g: Gfx, v: AirframeView, hub: boolean) {
     g.poly(pts, C.blade);
     g.polyline([...pts, pts[0]], C.bladeEdge, 0.5);
   }
-  if (!hub) return;
-  g.circle(hx, hy, 4.5 * v.s, C.bodyLo, C.line, 0.6);
-  g.circle(hx, hy, 1.8 * v.s, C.bodyHi);
 }
 
 /** A bay in the belly showing how full it is: pink from the aft end up, 0..1. */
@@ -181,7 +146,8 @@ function tank(g: Gfx, v: AirframeView, x: number, y: number, w: number, h: numbe
   rect(g, v, x + 0.5, y + h - 0.5 - fh, w - 1, Math.min(1, fh), C.tankHi);
 }
 
-export interface ArmingLoad extends AirframeLoad {
+/** What the belly bays hold: rounds, gallons and cartridges. */
+export interface BayLevels {
   rounds: number;
   fuel: number;
   chaff: number;
@@ -190,12 +156,13 @@ export interface ArmingLoad extends AirframeLoad {
 
 /**
  * Draw the helicopter from below, as the armourer sees it: the gun under the nose, the wheels,
- * the ammo bay, two fuel cells and the chaff and flare dispensers cut away to show how full they are. The view is mirrored
- * against the top one, so the tail rotor sits on the left. Returns station click boxes.
+ * the ammo bay, two fuel cells and the chaff and flare dispensers cut away to show how full they are. Seen from below,
+ * port is on our right. Without a load the wings are drawn bare.
+ * Returns station click boxes.
  */
-export function drawAirframeUnder(g: Gfx, v: AirframeView, load: ArmingLoad, pick: Station | null, clock = 0): Record<Station, Box[]> {
+export function drawAirframeUnder(g: Gfx, v: AirframeView, bays: BayLevels, load: AirframeLoad | null, pick: Station | null, clock = 0): Record<Station, Box[]> {
   // the rotor is above the aircraft, so behind everything from here
-  rotor(g, v, false);
+  rotor(g, v);
 
   // --- tail: wide stabilator at the very end, the fin edge on, the tail rotor on the
   // aircraft's left, which is our right from below; the tail wheel under the fin
@@ -235,13 +202,13 @@ export function drawAirframeUnder(g: Gfx, v: AirframeView, load: ArmingLoad, pic
   rect(g, v, -0.4, 8, 0.8, 120, C.bodyLo);
 
   // --- ammo magazine, the two fuel cells, the decoy dispensers: cut away to show the load
-  tank(g, v, -5.5, 36, 11, 14, load.rounds / MAX_ROUNDS);
-  const fuel = load.fuel / MAX_FUEL;
+  tank(g, v, -5.5, 36, 11, 14, bays.rounds / MAX_ROUNDS);
+  const fuel = bays.fuel / MAX_FUEL;
   tank(g, v, -6.5, 55, 13, 25, fuel);
   tank(g, v, -6.5, 100, 13, 22, fuel);
   rect(g, v, -11, 124, 22, 2.5, C.bodyLo, C.line); // dispenser mounting
-  tank(g, v, -11, 126, 6, 11, load.chaff / MAX_CARTRIDGES); // chaff, our left
-  tank(g, v, 5, 126, 6, 11, load.flares / MAX_CARTRIDGES); // flares, our right
+  tank(g, v, -11, 126, 6, 11, bays.chaff / MAX_CARTRIDGES); // chaff, our left
+  tank(g, v, 5, 126, 6, 11, bays.flares / MAX_CARTRIDGES); // flares, our right
   rect(g, v, -1, 30, 2, 6, C.bodyLo, C.line); // ammo chute to the gun
 
   // --- the TADS sight turret: a wide drum across the nose with a sensor window each side

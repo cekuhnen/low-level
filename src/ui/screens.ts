@@ -6,7 +6,7 @@ import type { Heli } from '../sim/flight';
 import { gridRef, type World } from '../sim/terrain';
 import { SYSTEMS } from '../sim/damage';
 import { Gfx, W, H } from './gfx';
-import { drawAirframeTop } from './art/apache';
+import { drawAirframeUnder } from './art/apache';
 import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
@@ -172,10 +172,10 @@ export function drawLanded(g: Gfx, l: LandedInfo, hits: Hits, act: (code: string
   if (msg) g.text(msg, W / 2, 186, l.refused ? PAPER.red : PAPER.blue, 'bold', 'center');
 }
 
-/** Where each system sits on the top-down drawing, in its square units. */
+/** Where each system sits on the underside drawing, in its square units (port is on our right). */
 const SYSTEM_SPOT: [number, number][] = [
-  [0, 76], [0, 9], [0, 30], [0, 18], [0, 55], [-30, 90], [30, 90],
-  [-15, 102], [15, 102], [0, 112], [0, 124], [-6, 140], [6, 140], [4, 192],
+  [0, 76], [0, 5], [11, 52], [0, 30], [0, 67], [30, 90], [-30, 90],
+  [17, 105], [-17, 105], [0, 111], [0, 140], [-8, 131], [8, 131], [4, 197],
 ];
 
 /** Lamp rows grouped as on the airframe: rotor; nose; wings and engines; aft; tail rotor. */
@@ -191,7 +191,8 @@ export function drawDamage(g: Gfx, l: LandedInfo, hits: Hits, done: () => void) 
   inset(g, 5, 5, 104, 150);
   const v = { cx: 57, top: 8, s: 0.72 };
   g.clip(5, 5, 104, 150, () => {
-    drawAirframeTop(g, v, null, null);
+    const s = l.stores;
+    drawAirframeUnder(g, v, { rounds: s.cannon, fuel: l.fuel, chaff: s.chaff, flares: s.flares }, null, null);
     const blink = Math.floor(performance.now() / 300) % 2 === 0;
     l.systems.forEach((st, i) => {
       if (!st || (st === 1 && !blink)) return;
