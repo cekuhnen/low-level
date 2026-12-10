@@ -1,0 +1,514 @@
+// The career screens on paper: assignment summary with its four "change" pages (pilot,
+// duty, style, reality), and after a mission the debrief, medal ceremony, service record
+// and the choice of what to do next.
+
+import { recordMission, recordTop, RANKS } from '../save/roster';
+import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, type CareerChange, type Medal } from '../sim/career';
+import type { EnemyLine } from '../sim/mission';
+import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
+import { UNIT_TYPES, type UnitKind } from '../sim/units';
+import { drawDutyPatch, type Duty } from '../ui/art/badges';
+import { drawIcon } from '../ui/art/icons';
+import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
+import { drawPortrait } from '../ui/art/portraits';
+import { Gfx, H, W } from '../ui/gfx';
+import { PAPER, PAPER_COLORS, paperBar, paperPage, rule } from '../ui/theme';
+import { button, choiceRow, radioStack } from '../ui/widgets';
+import type { App } from './app';
+import type { FlightReport } from './game';
+import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
+import { saveSettings } from './settings';
+
+const P = PAPER;
+
+/** Full rank names for promotions. */
+const RANK_TITLES = ['Sergeant', 'Warrant Officer', 'Second Lieutenant', 'First Lieutenant', 'Captain', 'Major', 'Lieutenant Colonel', 'Colonel'];
+
+export const DUTIES: { id: Duty; title: string; text: string; place: string; built: boolean }[] = [
+  { id: 'training', title: 'Flight Training in the USA:', text: 'Learn to fly and fight against targets that shoot blanks.', place: 'the U.S.A.', built: true },
+  { id: 'seasia', title: '1st Cavalry in Southeast Asia:', text: 'Jungle ridges. The enemy is lightly armed but hard to find.', place: 'Southeast Asia', built: false },
+  { id: 'camerica', title: '82nd Airborne in Central America:', text: 'Rough country. Guerrillas with better weapons.', place: 'Central America', built: false },
+  { id: 'mideast', title: '101st Airborne in the Middle East:', text: 'Desert duels against modern missiles and flak.', place: 'the Middle East', built: false },
+  { id: 'europe', title: '3rd Armored in Western Europe:', text: 'Hold the line against massed armor from the east.', place: 'Western Europe', built: true },
+];
+
+const STYLE_TEXT: Record<Style, { title: string; text: string }> = {
+  regular: { title: 'Regular Missions', text: 'Do what you are told and come home in one piece. Your best chance of a long career.' },
+  volunteer: { title: 'Volunteer Missions', text: 'Step forward for harder targets, more risk and a chance at glory.' },
+  hazardous: { title: 'Volunteer Hazardous Duty', text: 'For pilots who think survival is somebody else\'s problem.' },
+};
+
+const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+function currentDuty(app: App): Duty {
+  return app.ctx.settings.training ? 'training' : 'europe';
+}
+
+function currentRisk(app: App): number {
+  const s = app.ctx.settings;
+  return riskFactor({ style: app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: app.roster.line, night: s.night });
+}
+
+/** "Overall risk: Medium" on the right of a paper bar. */
+function riskTag(g: Gfx, app: App, x: number, y: number) {
+  g.rich(`Overall risk: {blue:${sentence(riskName(currentRisk(app)))}}`, x, y, W, P.ink, PAPER_COLORS);
+}
+
+// ------------------------------------------------------------------------------ summary
+
+export class SummaryScreen extends Menu {
+  protected key(code: string) {
+    if (code === 'Escape') this.app.rosterScreen();
+    else if (code === 'Enter' || code === 'Space') this.app.newMission();
+    else if (code === 'KeyD') this.app.go(new DutyScreen(this.app));
+    else if (code === 'KeyS') this.app.go(new StyleScreen(this.app));
+    else if (code === 'KeyR') this.app.go(new RealityScreen(this.app));
+  }
+
+  protected draw(g: Gfx) {
+    const app = this.app;
+    const p = app.pilot;
+    const s = app.ctx.settings;
+    paperPage(g);
+    paperBar(g, 16);
+    const tab = (x: number, w: number, label: string, act: () => void) => button(g, this.hits, { x, y: 2, w, h: 12 }, label, act, { style: 'grey' });
+    tab(3, 44, 'PILOT', () => app.rosterScreen());
+    tab(50, 38, 'DUTY', () => app.go(new DutyScreen(app)));
+    tab(91, 44, 'STYLE', () => app.go(new StyleScreen(app)));
+    tab(138, 58, 'REALITY', () => app.go(new RealityScreen(app)));
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => app.newMission(), { style: 'green' });
+
+    const x = 10;
+    g.text('CURRENT PILOT', x, 21, P.ink, 'bold');
+    if (p) {
+      g.text(RANKS[p.rank], x + 8, 31, P.blue, 'bold');
+      g.text(p.name, x + 16 + (RANKS[p.rank].length * 7), 31, P.red, 'bold');
+      g.text(`${num(p.score)} PTS.`, W - x, 31, P.blue, 'bold', 'right');
+      const ribbons = medalLine(p.medals);
+      if (ribbons) g.text(ribbons, x + 16, 40, P.text, 'bold');
+    }
+
+    const duty = DUTIES.find((d) => d.id === currentDuty(app))!;
+    g.text('CURRENT DUTY ASSIGNMENT', x, 51, P.ink, 'bold');
+    drawDutyPatch(g, { x: x + 10, y: 60, w: 24, h: 27 }, duty.id);
+    g.text(duty.title.replace(':', ''), x + 50, 64, P.blue, 'body');
+    g.text(duty.id === 'training' ? 'Practice targets, not scored' : `vs ${LINE_NAMES[app.roster.line].replace('LINE', 'Line').toLowerCase().replace('line', 'Line')} Enemy`, x + 58, 74, P.blue, 'body');
+
+    g.text('CURRENT STYLE OF FLYING', x, 94, P.ink, 'bold');
+    drawPortrait(g, { x: x + 10, y: 103, w: 24, h: 30 }, app.roster.style);
+    g.text(STYLE_TEXT[app.roster.style].title, x + 50, 114, P.blue, 'body');
+
+    g.text('CURRENT REALITY LEVELS', x, 139, P.ink, 'bold');
+    const bullets = [
+      s.realisticFlight ? 'Real flight' : 'Simple flight',
+      s.realisticLanding ? 'Crash landings' : 'Easy landings',
+      s.terrain === 'rugged' ? 'Rugged terrain' : 'Classic terrain',
+      s.night ? 'Night missions' : 'Day missions',
+    ];
+    bullets.forEach((b, i) => {
+      const bx = x + 8 + (i % 2) * 150, by = 149 + Math.floor(i / 2) * 10;
+      g.poly([[bx, by + 3], [bx + 3, by + 1], [bx + 6, by + 3], [bx + 3, by + 5]], P.blue);
+      g.text(b, bx + 9, by, P.blue, 'body');
+    });
+    const risk = currentRisk(app);
+    if (s.training) g.text('Training flights are not scored', W / 2, 177, P.blue, 'body', 'center');
+    else {
+      g.rich(`Current level of risk is: {blue:${sentence(riskName(risk))}}`, 40, 175, W - 50, P.ink, PAPER_COLORS);
+      g.text(`SCORE X${risk.toFixed(2)}`, W - 10, 177, P.text, 'small', 'right');
+    }
+    g.text('D DUTY  S STYLE  R REALITY  ENTER ORDERS  ESC PILOTS', W / 2, 192, P.text, 'small', 'center');
+  }
+}
+
+// ------------------------------------------------------------------------------ duty
+
+export class DutyScreen extends Menu {
+  private sel: number;
+
+  constructor(app: App) {
+    super(app);
+    this.sel = DUTIES.findIndex((d) => d.id === currentDuty(app));
+  }
+
+  private move(dir: number) {
+    let i = this.sel;
+    do i = (i + dir + DUTIES.length) % DUTIES.length;
+    while (!DUTIES[i].built);
+    this.sel = i;
+  }
+
+  private accept() {
+    const s = this.app.ctx.settings;
+    s.training = DUTIES[this.sel].id === 'training';
+    saveSettings(s);
+    this.app.summary();
+  }
+
+  protected key(code: string) {
+    if (code === 'ArrowUp') this.move(-1);
+    else if (code === 'ArrowDown') this.move(1);
+    else if (code === 'Enter' || code === 'Space') this.accept();
+    else if (code === 'Escape') this.app.summary();
+  }
+
+  protected draw(g: Gfx) {
+    paperPage(g);
+    riskTag(g, this.app, 10, 4);
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => this.accept(), { style: 'green' });
+    rule(g, 0, 16, W);
+    g.text('CHOOSE YOUR DUTY ASSIGNMENT:', 10, 21, P.ink, 'bold');
+    DUTIES.forEach((d, i) => {
+      const text = d.built ? d.text : `${d.text} (Not yet open.)`;
+      choiceRow(g, this.hits, { x: 2, y: 31 + i * 33, w: W - 4, h: 32 }, (b) => drawDutyPatch(g, b, d.id), d.title, text,
+        () => (this.sel === i ? this.accept() : (this.sel = i)), { selected: i === this.sel, disabled: !d.built, picW: 26 });
+    });
+  }
+}
+
+// ------------------------------------------------------------------------------ style
+
+export class StyleScreen extends Menu {
+  private sel: number;
+
+  constructor(app: App) {
+    super(app);
+    this.sel = STYLES.indexOf(app.roster.style);
+  }
+
+  private pick(i: number) {
+    this.sel = i;
+    this.app.roster.style = STYLES[i];
+    this.app.saveRoster();
+  }
+
+  protected key(code: string) {
+    if (code === 'ArrowUp') this.pick((this.sel + 2) % 3);
+    else if (code === 'ArrowDown') this.pick((this.sel + 1) % 3);
+    else if (code === 'Enter' || code === 'Space' || code === 'Escape') this.app.summary();
+  }
+
+  protected draw(g: Gfx) {
+    paperPage(g);
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => this.app.summary(), { style: 'green' });
+    rule(g, 0, 16, W);
+    g.text('WHAT STYLE OF MISSIONS WILL YOU FLY?', 10, 21, P.ink, 'bold');
+    STYLES.forEach((st, i) => {
+      const t = STYLE_TEXT[st];
+      choiceRow(g, this.hits, { x: 2, y: 33 + i * 44, w: W - 4, h: 42 }, (b) => drawPortrait(g, b, st), t.title, t.text,
+        () => (this.sel === i ? this.app.summary() : this.pick(i)), { selected: i === this.sel, picW: 28 });
+    });
+    g.rich(`Your overall level of risk is {blue:${sentence(riskName(currentRisk(this.app)))}}.`, 40, 175, W - 50, P.ink, PAPER_COLORS);
+  }
+}
+
+// ------------------------------------------------------------------------------ reality
+
+export class RealityScreen extends Menu {
+  private row = 0;
+  private terrainAtStart: string;
+
+  constructor(app: App) {
+    super(app);
+    this.terrainAtStart = app.ctx.settings.terrain;
+  }
+
+  private get groups(): { title: string; options: string[]; sel: number; set: (i: number) => void }[] {
+    const s = this.app.ctx.settings;
+    const r = this.app.roster;
+    const lines: EnemyLine[] = [1, 2, 3];
+    return [
+      { title: 'FLYING YOUR HELICOPTER', options: ['Realistic: real flight performance', 'Easy: simplified flight'], sel: s.realisticFlight ? 0 : 1, set: (i) => (s.realisticFlight = i === 0) },
+      { title: 'LANDING YOUR HELICOPTER', options: ['Realistic: crash landings possible', 'Easy: firm landings forgiven'], sel: s.realisticLanding ? 0 : 1, set: (i) => (s.realisticLanding = i === 0) },
+      { title: 'TERRAIN', options: ['Rugged: ridges and valleys to hide in', 'Classic: open country, pyramid hills'], sel: s.terrain === 'rugged' ? 0 : 1, set: (i) => { s.terrain = i === 0 ? 'rugged' : 'classic'; s.terrainChosen = true; } },
+      { title: 'TIME OF DAY', options: ['Day: good visibility, for them too', 'Night: the sight sees in infrared'], sel: s.night ? 1 : 0, set: (i) => (s.night = i === 1) },
+      { title: 'SELECT ENEMY QUALITY', options: ['1st Line', '2nd Line', '3rd Line'], sel: lines.indexOf(r.line), set: (i) => (r.line = lines[i]) },
+    ];
+  }
+
+  private set(group: number, i: number) {
+    this.row = group;
+    this.groups[group].set(i);
+    saveSettings(this.app.ctx.settings);
+    this.app.saveRoster();
+  }
+
+  private done() {
+    if (this.app.ctx.settings.terrain !== this.terrainAtStart) this.app.rebuildWorld();
+    this.app.summary();
+  }
+
+  protected key(code: string) {
+    const gs = this.groups;
+    const dir = code === 'ArrowLeft' ? -1 : code === 'ArrowRight' ? 1 : 0;
+    if (code === 'ArrowUp') this.row = (this.row + gs.length - 1) % gs.length;
+    else if (code === 'ArrowDown') this.row = (this.row + 1) % gs.length;
+    else if (dir) {
+      const gr = gs[this.row];
+      this.set(this.row, (gr.sel + dir + gr.options.length) % gr.options.length);
+    } else if (code === 'Enter' || code === 'Space' || code === 'Escape') this.done();
+  }
+
+  protected draw(g: Gfx) {
+    paperPage(g);
+    button(g, this.hits, { x: 248, y: 2, w: 69, h: 12 }, 'CONTINUE', () => this.done(), { style: 'green' });
+    rule(g, 0, 16, W);
+    g.text('SELECT REALITY LEVELS:', 10, 21, P.ink, 'bold');
+    let y = 30;
+    this.groups.forEach((gr, gi) => {
+      g.text(gr.title, 10, y, gi === this.row ? P.blue : P.text, 'bold');
+      if (gi === this.row) g.text('<>', W - 10, y, P.blue, 'bold', 'right');
+      y += 9;
+      y += radioStack(g, this.hits, 16, y, W - 26, gr.options, gr.sel, (i) => this.set(gi, i)) + 1;
+    });
+    rule(g, 10, y + 1, W - 20);
+    g.rich(`Overall risk - {blue:${sentence(riskName(currentRisk(this.app)))}}`, 90, y + 4, W, P.ink, PAPER_COLORS);
+  }
+}
+
+// ------------------------------------------------------------------------------ debrief
+
+export class DebriefScreen extends Menu {
+  private score: Score;
+  private change: CareerChange = { promoted: false, medal: null, reprimand: false };
+
+  constructor(app: App, private r: FlightReport) {
+    super(app);
+    this.score = scoreMission({ ...r, risk: app.risk });
+    const p = app.pilot;
+    if (!p) return;
+    const scored = !r.training && r.ending !== 'abort';
+    if (scored) {
+      recordMission(p, this.score.total, r.kills.length);
+      if (this.score.total > 0) recordTop(app.roster, { rank: p.rank, name: p.name, points: this.score.total, medals: '' });
+    }
+    this.change = applyCareer(p, { points: this.score.total, primary: r.primary, secondary: r.secondary, training: r.training, aborted: r.ending === 'abort' });
+    // the board shows the decorations the pilot holds after this mission
+    const top = app.roster.top.find((t) => t.name === p.name && t.points === this.score.total && t.medals === '');
+    if (top) Object.assign(top, { rank: p.rank, medals: medalLine(p.medals) });
+    app.saveRoster();
+  }
+
+  private next() {
+    const m = this.change.medal;
+    if (m) this.app.go(new CeremonyScreen(this.app, m, this.r.training));
+    else this.app.go(new RecordScreen(this.app));
+  }
+
+  protected key(code: string) {
+    if (code === 'Enter' || code === 'Space' || code === 'Escape') this.next();
+  }
+
+  private narrative(): string {
+    const r = this.r;
+    const verdict = r.ending === 'abort' ? '{red:aborted}'
+      : r.primary && r.secondary ? '{green:an outstanding success}'
+      : r.primary || r.secondary ? '{blue:a partial success}' : '{red:a failure}';
+    const obj = (done: boolean) => (done ? '{green:destroyed}' : '{red:not achieved}');
+    const n = r.kills.length;
+    const losses = n === 0 ? '{red:no} casualties' : n < 4 ? '{blue:light} casualties' : n < 9 ? '{blue:moderate} casualties' : '{green:heavy} casualties';
+    const end = r.ending === 'crash' ? ' {red:You did not bring the aircraft back.}'
+      : r.ending === 'field' ? ' You set down {blue:away from a friendly base}.' : '';
+    const own = r.friendlyKills > 0 ? ` {red:${r.friendlyKills} of our own units were destroyed.}` : '';
+    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}`;
+  }
+
+  protected draw(g: Gfx) {
+    const p = this.app.pilot;
+    const s = this.score;
+    const r = this.r;
+    paperPage(g);
+    g.text('DEBRIEFING OF', 10, 6, P.ink, 'bold');
+    if (p) g.text(`${RANKS[p.rank]} ${p.name}`, 108, 6, P.blue, 'bold');
+    g.text('MISSION:', 10, 15, P.ink, 'bold');
+    g.text(`${this.app.mission?.orderNo ?? ''}  ${clockTime(r.elapsed)}`, 72, 15, P.text, 'bold');
+    let y = 27 + g.rich(this.narrative(), 10, 27, W - 20, P.text, PAPER_COLORS);
+    y += 4;
+    if (r.training) {
+      g.text('Training flight: not scored', 10, y, P.blue, 'body');
+    } else {
+      g.rich(`Mission Score: {blue:${num(s.total)}}   Total Score: {blue:${num(p?.score ?? 0)}}`, 10, y, W, P.ink, PAPER_COLORS, 'bold');
+      y += 9;
+      const kinds = new Map<UnitKind, number>();
+      for (const k of r.kills) kinds.set(k, (kinds.get(k) ?? 0) + 1);
+      const killed = [...kinds].map(([k, c]) => `${c} ${UNIT_TYPES[k].name}`).join(', ');
+      g.text(`OBJ ${num(s.objectives)} + TGT ${num(s.targets)}  X RISK ${this.app.risk.toFixed(2)}  X TIME ${s.timeFactor.toFixed(2)}  X ${s.survival.toFixed(1)}`, 10, y, P.text, 'small');
+      if (killed) g.text(killed.length > 76 ? killed.slice(0, 74) + '..' : killed, 10, y + 7, P.text, 'small');
+    }
+    y += 18;
+    const c = this.change;
+    if (p && c.promoted) {
+      drawInsignia(g, { x: 34, y: y + 1, w: 32, h: 20 }, p.rank);
+      g.rich(`Congratulations, you have been promoted to {red:${RANK_TITLES[p.rank]}}.`, 84, y, W - 94, P.ink, PAPER_COLORS);
+      y += 30;
+    } else if (c.reprimand) {
+      g.rich('{red:A reprimand goes on your record.} Reprimands slow promotion.', 10, y, W - 20, P.text, PAPER_COLORS);
+      y += 22;
+    }
+    if (c.medal) {
+      g.text('MEDAL AWARDED:', W / 2, y, P.blue, 'bold', 'center');
+      const by = y + 9, bh = Math.max(36, 184 - by);
+      g.rect(14, by + 2, W - 26, bh, '#606068');
+      g.rect(12, by, W - 26, bh, P.ink);
+      drawMedal(g, { x: W / 2 - 14, y: by + 3, w: 28, h: bh - 6 }, c.medal);
+    }
+    button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
+  }
+}
+
+// ------------------------------------------------------------------------------ ceremony
+
+/** Our own scene: the decoration in its open case on the table, the flag behind it. */
+function drawCeremonyScene(g: Gfx, medal: Medal) {
+  const h = 118;
+  // wall and flag
+  g.rect(0, 0, W, h, '#2a3450');
+  for (let i = 0; i < 13; i++) g.rect(40, 6 + i * 6, 140, 6, i % 2 ? '#f0f0f0' : '#c82028');
+  g.rect(40, 6, 60, 42, '#1c2c7c');
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 6; c++) g.rect(45 + c * 9 + (r % 2) * 4, 10 + r * 8, 2, 2, '#ffffff');
+  g.rect(36, 2, 3, 100, '#c8a040'); // pole
+  g.circle(37.5, 2, 3, '#e8c060');
+  // shadow over the flag's right edge
+  g.ctx.globalAlpha = 0.25;
+  g.rect(150, 6, 30, 78, '#000000');
+  g.ctx.globalAlpha = 1;
+  // table
+  g.poly([[0, 96], [W, 84], [W, h], [0, h]], '#5a3418');
+  g.poly([[0, 96], [W, 84], [W, 88], [0, 100]], '#7a4a24');
+  // open case: lid up, velvet bed
+  g.poly([[178, 20], [282, 14], [286, 60], [176, 66]], '#1a1a20');
+  g.poly([[182, 24], [278, 19], [281, 56], [180, 61]], '#20306a');
+  g.poly([[170, 70], [292, 62], [300, 96], [166, 104]], '#1a1a20');
+  g.poly([[176, 72], [288, 65], [294, 92], [172, 99]], '#2a3a80');
+  drawMedal(g, { x: 219, y: 22, w: 22, h: 37 }, medal);
+  drawRibbon(g, { x: 220, y: 78, w: 20, h: 7 }, medal); // the ribbon bar in the tray
+  // citation folder
+  g.poly([[70, 98], [140, 94], [146, 112], [72, 116]], '#e8e0c8');
+  g.rect(84, 101, 44, 1, '#a09070');
+  g.rect(86, 105, 36, 1, '#a09070');
+}
+
+export class CeremonyScreen extends Menu {
+  constructor(app: App, private medal: Medal, private training: boolean) {
+    super(app);
+  }
+
+  protected key(code: string) {
+    if (code === 'Enter' || code === 'Space' || code === 'Escape') this.app.go(new RecordScreen(this.app));
+  }
+
+  protected draw(g: Gfx) {
+    g.rect(0, 0, W, H, '#000000');
+    drawCeremonyScene(g, this.medal);
+    const p = this.app.pilot;
+    const name = p ? p.name : 'PILOT';
+    g.text(`Congratulations, ${name}.`, 10, 126, '#ffffff', 'body');
+    const why = this.training ? 'Your performance in training was superior.'
+      : this.medal === 'acm' ? 'For meritorious service in action against the enemy,'
+      : 'For gallantry in action against an armed enemy,';
+    const end = this.training ? ` You receive the ${MEDALS[this.medal].name.toLowerCase().replace(/(^|\s)\S/g, (t) => t.toUpperCase())}.`
+      : ` you are awarded the ${MEDALS[this.medal].name.toLowerCase().replace(/(^|\s)\S/g, (t) => t.toUpperCase())}.`;
+    g.rich(why + end, 10, 142, W - 20, '#ffffff');
+    button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.app.go(new RecordScreen(this.app)), { style: 'orange' });
+  }
+}
+
+// ------------------------------------------------------------------------------ service record
+
+export class RecordScreen extends Menu {
+  private confirmClear = false;
+
+  protected key(code: string) {
+    if (code === 'Enter' || code === 'Space') this.app.go(new NextScreen(this.app));
+    else if (code === 'Escape') this.app.title();
+  }
+
+  protected draw(g: Gfx) {
+    const app = this.app;
+    paperPage(g);
+    // board of the two best missions, in a double rounded frame
+    g.frame(14, 3, W - 28, 15, P.text);
+    g.frame(16, 5, W - 32, 11, P.text);
+    g.text('BEST MISSIONS FLOWN', W / 2, 7, '#8020a0', 'bold', 'center');
+    app.roster.top.forEach((t, i) => {
+      const y = 24 + i * 19;
+      g.text(`${RANKS[t.rank] === 'LT COLONEL' ? 'LTC' : RANKS[t.rank]} ${t.name}`, 14, y, P.blue, 'bold');
+      g.text(`${num(t.points)} PTS.`, W - 14, y, P.blue, 'bold', 'right');
+      if (t.medals) g.text(t.medals, 30, y + 9, P.text, 'bold');
+    });
+    rule(g, 0, 63, W);
+    g.text('YOUR CURRENT SERVICE RECORD', W / 2, 68, P.ink, 'bold', 'center');
+    const p = app.pilot;
+    if (p) {
+      g.text(`${RANKS[p.rank]} ${p.name}`, 14, 80, P.blue, 'bold');
+      g.text(`${num(p.score)} PTS.`, W - 14, 80, P.blue, 'bold', 'right');
+      g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   REPRIMANDS ${p.reprimands}`, 14, 89, P.text, 'small');
+      // the medal case
+      g.rect(14, 99, W - 24, 82, '#707078');
+      g.rect(12, 97, W - 24, 82, P.ink);
+      g.rect(20, 104, 28, 20, '#c8c8d0');
+      drawInsignia(g, { x: 23, y: 107, w: 22, h: 14 }, p.rank);
+      let x = 60;
+      for (const m of MEDAL_ORDER) {
+        const n = p.medals[m] ?? 0;
+        if (!n || x > W - 40) continue;
+        drawMedal(g, { x, y: 101, w: 24, h: 66 }, m);
+        if (n > 1) g.text(`X${n}`, x + 12, 170, '#ffffff', 'small', 'center');
+        x += 32;
+      }
+      // ribbon rack under the insignia
+      MEDAL_ORDER.filter((m) => p.medals[m]).slice(0, 6).forEach((m, i) => drawRibbon(g, { x: 20 + (i % 3) * 10, y: 130 + Math.floor(i / 3) * 5, w: 9, h: 4 }, m));
+      if (!MEDAL_ORDER.some((m) => p.medals[m])) g.text('NO DECORATIONS YET', 170, 134, '#808088', 'bold', 'center');
+    }
+    if (this.confirmClear) {
+      button(g, this.hits, { x: 4, y: 186, w: 120, h: 12 }, 'YES, CLEAR THEM', () => {
+        app.roster.top = [];
+        app.saveRoster();
+        this.confirmClear = false;
+      }, { style: 'red' });
+    } else button(g, this.hits, { x: 4, y: 186, w: 120, h: 12 }, 'CLEAR TOP SCORES', () => (this.confirmClear = true), { style: 'green' });
+    button(g, this.hits, { x: 132, y: 186, w: 84, h: 12 }, 'END GAME', () => app.title(), { style: 'yellow' });
+    button(g, this.hits, { x: 224, y: 186, w: 92, h: 12 }, 'CONTINUE', () => app.go(new NextScreen(app)), { style: 'cyan' });
+  }
+}
+
+// ------------------------------------------------------------------------------ next
+
+export class NextScreen extends Menu {
+  private sel = 0;
+
+  private choose(i: number) {
+    const app = this.app;
+    if (i === 0) app.newMission();
+    else if (i === 1) app.go(new StyleScreen(app));
+    else if (i === 2) app.go(new DutyScreen(app));
+    else app.rosterScreen();
+  }
+
+  protected key(code: string) {
+    if (code === 'ArrowUp') this.sel = (this.sel + 3) % 4;
+    else if (code === 'ArrowDown') this.sel = (this.sel + 1) % 4;
+    else if (code === 'Enter' || code === 'Space') this.choose(this.sel);
+    else if (/^Digit[1-4]$/.test(code)) this.choose(Number(code.slice(5)) - 1);
+    else if (code === 'Escape') this.app.rosterScreen();
+  }
+
+  protected draw(g: Gfx) {
+    const app = this.app;
+    const p = app.pilot;
+    paperPage(g);
+    if (p) g.text(`${RANKS[p.rank]} ${p.name}`, 12, 8, P.ink, 'bold');
+    g.text('WHAT NEXT?', 12, 22, P.ink, 'bold');
+    const duty = DUTIES.find((d) => d.id === currentDuty(app))!;
+    const style = STYLE_TEXT[app.roster.style].title.replace(' Missions', '').replace(' Duty', '');
+    const rows: [Parameters<typeof drawIcon>[2], string, string][] = [
+      ['fly', 'Fly again', `Another {blue:${style}} mission in {blue:${duty.place}}.`],
+      ['style', 'Change your style', `Pick another style of mission, but stay in {blue:${duty.place}}.`],
+      ['transfer', 'Transfer', 'Move to a new unit in a different part of the world.'],
+      ['leave', 'Extended R&R', 'Let some other pilot take the risks for a while.'],
+    ];
+    rows.forEach(([icon, title, text], i) => {
+      choiceRow(g, this.hits, { x: 4, y: 36 + i * 38, w: W - 8, h: 36 }, (b) => drawIcon(g, b, icon), `${i + 1}  ${title}`, text,
+        () => this.choose(i), { selected: i === this.sel, picW: 34 });
+    });
+  }
+}

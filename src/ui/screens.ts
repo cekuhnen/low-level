@@ -6,6 +6,10 @@ import type { Heli } from '../sim/flight';
 import { CELL, HALF, gridRef, type World } from '../sim/terrain';
 import { SYSTEMS } from '../sim/damage';
 import { Gfx, W, H } from './gfx';
+import { drawAirframeTop } from './art/apache';
+import { drawIcon, type Icon } from './art/icons';
+import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
+import { button, choiceRow, type Hits } from './widgets';
 import { drawBaseLabels, drawCross, drawHeliMarker, drawTerrainMap, drawTroops, toScreen, type MapTroop, type MapView } from './mapdraw';
 
 export const SECTOR_VIEW: MapView = { x: 44, y: 4, w: 240, h: 180, cx: 0, cz: 0, scale: (2 * HALF) / 240 };
@@ -136,17 +140,22 @@ export function drawPause(g: Gfx, p: PauseInfo) {
 export interface ResultInfo {
   elapsed: number;
   crashed: boolean;
+  /** Rich text lines: "You landed {ink:perfectly}." */
   lines: string[];
 }
 
-export function drawResult(g: Gfx, r: ResultInfo) {
-  cardBox(g, 40, 40, 240, 120);
+/** Full paper page after the flight ends. */
+export function drawResult(g: Gfx, r: ResultInfo, hits: Hits, done: () => void) {
+  paperPage(g);
   const t = Math.floor(r.elapsed);
-  g.text('FLIGHT RESULT', 160, 48, PAL.blue, 'big', 'center');
-  g.text(`ELAPSED TIME ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, 160, 58, PAL.black, 'big', 'center');
-  g.rect(50, 68, 220, 1, PAL.grey);
-  r.lines.forEach((l, i) => g.text(l, 54, 76 + i * 11, r.crashed ? PAL.red : PAL.black));
-  g.text('PRESS SPACE FOR DEBRIEF', 160, 146, PAL.blue, 'big', 'center');
+  g.text('MISSION RESULT SUMMARY:', W / 2, 30, PAPER.ink, 'bold', 'center');
+  g.text(`------ ELAPSED TIME ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} ------`, W / 2, 40, '#801818', 'bold', 'center');
+  let y = 58;
+  for (const l of r.lines) {
+    g.text('*', 26, y, PAPER.ink, 'bold');
+    y += g.rich(l, 38, y, W - 56, PAPER.text, { ...PAPER_COLORS, ink: PAPER.ink }) + 2;
+  }
+  button(g, hits, { x: 70, y: 176, w: 180, h: 14 }, 'PRESS SPACE TO CONTINUE', done, { style: 'grey' });
 }
 
 export interface ChallengeInfo {
@@ -187,42 +196,77 @@ export interface LandedInfo {
   elapsed: number;
 }
 
-const SYSTEM_STATE = [['OK', PAL.green], ['DAMAGED', PAL.amber], ['DESTROYED', PAL.red]] as const;
-
-/** After shutting down: inspect, rearm and refuel, repair, take off or leave the aircraft. */
-export function drawLanded(g: Gfx, l: LandedInfo) {
-  cardBox(g, 30, 14, 260, 172);
-  g.text('ON THE GROUND', 160, 20, PAL.blue, 'big', 'center');
-  g.text(l.place, 160, 30, PAL.black, 'big', 'center');
+/** After shutting down: inspect, take off, rearm and refuel, repair, or leave the aircraft.
+ * `act` takes the key the choice stands for (Digit1 to Digit5). */
+export function drawLanded(g: Gfx, l: LandedInfo, hits: Hits, act: (code: string) => void) {
+  if (l.inspect) return drawDamage(g, l, hits, () => act('Digit1'));
+  paperPage(g);
+  g.text(`ON THE GROUND - ${l.place}`, 12, 6, PAPER.ink, 'bold');
   const t = Math.floor(l.elapsed);
-  g.text(`MISSION TIME ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   FUEL ${l.fuel} GAL`, 160, 40, PAL.darkGrey, 'small', 'center');
-  g.rect(38, 48, 244, 1, PAL.grey);
-  if (l.inspect) {
-    SYSTEMS.forEach((name, i) => {
-      const col = i < 7 ? 0 : 1;
-      const y = 54 + (i % 7) * 9;
-      const [word, color] = SYSTEM_STATE[l.systems[i]];
-      g.text(name, 42 + col * 124, y, PAL.black, 'small');
-      g.text(word, 160 + col * 124, y, color, 'small', 'right');
+  g.text(`MISSION TIME ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   FUEL ${l.fuel} GAL`, W - 12, 19, PAPER.text, 'small', 'right');
+  g.text('WHAT NEXT, PILOT?', 12, 18, PAPER.ink, 'bold');
+  const rows: [Icon, string, string, string, boolean][] = [
+    ['inspect', 'Digit1', '1  Inspect the aircraft', 'Walk round your machine and look for damage.', true],
+    ['takeoff', 'Digit4', '2  Take off again', 'Back into the air, as you are.', true],
+    ['rearm', 'Digit2', '3  Rearm and refuel', 'Six minutes. Damage stays as it is.', l.serviceable],
+    ['repair', 'Digit3', '4  Rearm, refuel and repair', 'Twenty minutes. {red:The enemy has time to reinforce.}', l.serviceable && l.damaged],
+    ['walk', 'Digit5', '5  Leave the aircraft', l.serviceable ? 'Call it a day and end the mission here.' : 'End the mission. {red:Away from a friendly base you risk capture.}', true],
+  ];
+  rows.forEach(([icon, code, title, text, on], i) => {
+    choiceRow(g, hits, { x: 4, y: 28 + i * 31, w: W - 8, h: 30 }, (b) => drawIcon(g, b, icon), title, text, () => act(code), { disabled: !on, picW: 32 });
+  });
+  const msg = l.note || (l.refused ? 'THE GROUND CREW WILL NOT SERVE YOU' : !l.serviceable ? 'NO GROUND CREW OUT HERE' : '');
+  if (msg) g.text(msg, W / 2, 186, l.refused ? PAPER.red : PAPER.blue, 'bold', 'center');
+}
+
+/** Where each system sits on the top-down drawing, in its square units. */
+const SYSTEM_SPOT: [number, number][] = [
+  [0, 76], [0, 9], [0, 30], [0, 18], [0, 55], [-30, 90], [30, 90],
+  [-15, 102], [15, 102], [0, 112], [0, 124], [-6, 140], [6, 140], [4, 192],
+];
+
+/** Lamp rows grouped as on the airframe: rotor; nose; wings and engines; aft; tail rotor. */
+const DAMAGE_GROUPS = [[0], [1, 2, 3, 4], [6, 5, 8, 7], [9, 10, 11, 12], [13]];
+
+const LAMP = [[PAL.green, '#a0ffa0'], [PAL.amber, '#ffd080'], [PAL.red, '#ff8080']] as const;
+
+/** Systems damage on the metal console: the airframe with hit areas lit, three lamps a system. */
+export function drawDamage(g: Gfx, l: LandedInfo, hits: Hits, done: () => void) {
+  g.rect(0, 0, W, H, METAL.lo);
+  plate(g, 0, 0, W, 182, false);
+  grooves(g, 0, 182, W, 18);
+  inset(g, 5, 5, 104, 150);
+  const v = { cx: 57, top: 8, s: 0.72 };
+  g.clip(5, 5, 104, 150, () => {
+    drawAirframeTop(g, v, null, null);
+    const blink = Math.floor(performance.now() / 300) % 2 === 0;
+    l.systems.forEach((st, i) => {
+      if (!st || (st === 1 && !blink)) return;
+      const [x, y] = SYSTEM_SPOT[i];
+      g.circle(v.cx + x * v.s, v.top + (y * v.s) / 1.2, 5, st === 2 ? 'rgba(255,40,40,0.75)' : 'rgba(255,170,40,0.7)');
     });
-    const s = l.stores;
-    g.text(`AIM-9 ${s.sidewinder}  FFR ${s.rockets}  HEL ${s.hellfire}  GUN ${s.cannon}  CHAFF ${s.chaff}  FLARE ${s.flares}`, 160, 120, PAL.darkGrey, 'small', 'center');
-  } else {
-    const opt = (key: string, text: string, on: boolean, y: number) => {
-      g.text(key, 60, y, on ? PAL.darkRed : PAL.grey);
-      g.text(text, 76, y, on ? PAL.black : PAL.grey);
-    };
-    opt('1', 'INSPECT THE AIRCRAFT', true, 56);
-    opt('2', 'REARM AND REFUEL', l.serviceable, 68);
-    opt('3', l.damaged ? 'REPAIR' : 'REPAIR - NOTHING TO FIX', l.serviceable && l.damaged, 80);
-    opt('4', 'TAKE OFF', true, 92);
-    opt('5', 'LEAVE THE AIRCRAFT', true, 104);
-    if (l.refused) g.text('THE GROUND CREW WILL NOT SERVE YOU', 160, 120, PAL.red, 'small', 'center');
-    else if (!l.serviceable) g.text('NO GROUND CREW OUT HERE', 160, 120, PAL.darkGrey, 'small', 'center');
-    else g.text('REPAIRS GIVE THE ENEMY TIME TO REINFORCE', 160, 120, PAL.darkGrey, 'small', 'center');
+  });
+  inset(g, 5, 160, 104, 20);
+  const s = l.stores;
+  g.text(`FUEL ${l.fuel}  GUN ${s.cannon}`, 57, 163, METAL.readout, 'small', 'center');
+  g.text(`HEL ${s.hellfire} FFR ${s.rockets} AIM ${s.sidewinder}`, 57, 172, METAL.readout, 'small', 'center');
+
+  inset(g, 116, 5, 198, 13);
+  g.text('SYSTEMS DAMAGE', 215, 8, PAL.green, 'bold', 'center');
+  let y = 24;
+  for (const group of DAMAGE_GROUPS) {
+    inset(g, 168, y - 1, 146, group.length * 9 + 1);
+    for (const i of group) {
+      for (let k = 0; k < 3; k++) {
+        const x = 120 + k * 15;
+        g.rect(x, y, 12, 7, PAL.white);
+        g.rect(x + 1, y + 1, 10, 5, l.systems[i] === k ? LAMP[k][0] : PAL.black);
+      }
+      g.text(SYSTEMS[i], 172, y, PAL.green, 'bold');
+      y += 9;
+    }
+    y += 3;
   }
-  if (l.note) g.text(l.note, 160, 134, PAL.blue, 'big', 'center');
-  g.rect(38, 150, 244, 1, PAL.grey);
-  g.text(l.inspect ? '1 BACK TO THE MENU' : 'LEAVING ENDS THE MISSION', 160, 156, PAL.darkGrey, 'small', 'center');
-  if (!l.serviceable && !l.inspect) g.text('AWAY FROM A FRIENDLY BASE YOU RISK CAPTURE', 160, 164, PAL.red, 'small', 'center');
+  g.text('OK  HIT  GONE', 142, 172, METAL.hi, 'small', 'center');
+  button(g, hits, { x: 214, y: 185, w: 100, h: 12 }, 'CONTINUE', done, { style: 'blue' });
 }

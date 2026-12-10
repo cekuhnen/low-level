@@ -31,6 +31,7 @@ import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
 import { drawChallenge, drawLanded, drawPause, drawResult, drawSectorMap, SECTOR_VIEW } from '../ui/screens';
+import { Hits } from '../ui/widgets';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
 
 const STEP = 1 / 60;
@@ -41,6 +42,9 @@ const COLLECTIVE_TAP = 0.008;
 /** Keys handled as single presses inside the simulation step. */
 /** Metres per pixel on the cockpit map, from closest to widest. */
 const MAP_SCALES = [4, 8, 15, 30, 60, 120];
+
+/** "FLEW INTO THE TREES" -> "Flew into the trees". */
+const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
@@ -85,6 +89,9 @@ export class Game {
   private accelerated = false;
   private endTimer = 0;
   private resultLines: string[] = [];
+  private hits = new Hits();
+  /** The report has gone to the debrief. */
+  private done = false;
   private acc = 0;
   private ending: Ending = 'abort';
   private primaryDone = false;
@@ -252,7 +259,7 @@ export class Game {
           break;
         case 'ended':
           if ((code === 'Space' || code === 'Enter') && this.endTimer > 1) {
-            this.onDone(this.report());
+            this.finish();
             return;
           }
           break;
@@ -280,7 +287,13 @@ export class Game {
           break;
       }
     }
+    this.hits.mouse = this.input.mouse;
     for (const [x, y] of this.input.takeClicks()) {
+      if (this.mode === 'landed' || this.mode === 'ended') {
+        this.hits.click(x, y);
+        if (this.done) return;
+        continue;
+      }
       if (this.mode !== 'map') continue;
       const v = SECTOR_VIEW;
       if (x < v.x || x > v.x + v.w || y < v.y || y > v.y + v.h) continue;
@@ -325,10 +338,18 @@ export class Game {
     } else if (code === 'Digit5') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';
-      const landing = h.lastLanding === 'perfect' ? '* PERFECT LANDING.' : '* HARD LANDING.';
-      this.end([landing, base ? `* AT ${base.name}.` : '* OUTSIDE ANY BASE.', this.damageLine(), this.killLine()], false);
+      const landing = h.lastLanding === 'perfect' ? 'You landed {ink:perfectly}.' : 'You {ink:landed hard}.';
+      const where = this.serviceable ? `You are {ink:behind friendly lines} at ${base!.name}.` : base ? `You are {ink:at ${base.name}}, but they will not serve you.` : 'You are {ink:outside any friendly base}.';
+      this.end([landing, where, this.damageLine(), this.objectiveLine(), this.killLine()], false);
     } else if (code === 'KeyP') this.pause();
     return false;
+  }
+
+  /** Hand the flight back for the debrief, once. */
+  private finish() {
+    if (this.done || this.endTimer <= 1) return;
+    this.done = true;
+    this.onDone(this.report());
   }
 
   private pause() {
@@ -505,13 +526,13 @@ export class Game {
     if (this.combat.downed) {
       this.flash = 1;
       this.ending = 'crash';
-      this.end(['* YOU WERE SHOT DOWN.', `* ${this.combat.downed}.`, this.killLine()], true);
+      this.end(['You were {ink:shot down}.', `${sentenceCase(this.combat.downed)}.`, this.objectiveLine(), this.killLine()], true);
       return;
     }
     if (ev.crash) {
       this.flash = 1;
       this.ending = 'crash';
-      this.end([`* YOU CRASHED.`, `* ${ev.crash}.`, this.killLine()], true);
+      this.end(['You {ink:crashed}.', `${sentenceCase(ev.crash)}.`, this.objectiveLine(), this.killLine()], true);
       return;
     }
     if (ev.touchdown) {
@@ -578,12 +599,18 @@ export class Game {
 
   private damageLine(): string {
     const n = this.combat.damage.hits;
-    return n === 0 ? '* THE CRAFT IS UNDAMAGED.' : `* THE CRAFT TOOK ${n} DAMAGING HIT${n === 1 ? '' : 'S'}.`;
+    return n === 0 ? 'The craft is {ink:undamaged}.' : `The craft took {ink:${n} damaging hit${n === 1 ? '' : 's'}}.`;
+  }
+
+  private objectiveLine(): string {
+    const p = this.primaryDone, s = this.secondaryDone;
+    return p && s ? '{ink:Both objectives} are complete.' : p ? 'The {ink:primary objective} is complete.'
+      : s ? 'The {ink:secondary objective} is complete.' : '{ink:No objective} is complete.';
   }
 
   private killLine(): string {
     const k = this.combat.kills;
-    return k === 0 ? '* NO ENEMY UNITS DESTROYED.' : `* ${k} ENEMY UNIT${k === 1 ? '' : 'S'} DESTROYED.`;
+    return k === 0 ? '{ink:No enemy units} destroyed.' : `{ink:${k} enemy unit${k === 1 ? '' : 's'}} destroyed.`;
   }
 
   private stepCombat(edges: string[]) {
@@ -652,6 +679,7 @@ export class Game {
   render() {
     const d = this.display;
     const h = this.heli;
+    this.hits.begin();
     if (this.mode === 'map') {
       d.clear3D();
       drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
@@ -738,10 +766,12 @@ export class Game {
         fuel: Math.round(h.fuel[0] + h.fuel[1]),
         stores: c.stores,
         elapsed: h.time,
-      });
+      }, this.hits, (code) => this.landedKey(code));
     }
     if (this.mode === 'paused') drawPause(g, { ...this.settings });
-    if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines });
+    if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
+    this.hits.end();
+    d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
   }
 
   /** Where the locked target and the TARGET prompt sit on screen. */

@@ -1,120 +1,29 @@
-// The screens around a flight: title, pilot roster, assignment, briefing, arming, transit and
-// debrief. Each takes keys in update() and draws itself on the 2D layer in render().
+// The screens around a flight: title, pilot roster, briefing (orders, intel, map), sick call,
+// pre-flight checklist, arming and transit. Career screens are in careerScreens.ts.
 
 import { PAL } from '../render/palette';
-import { NAME_LENGTH, newPilot, RANKS, recordMission, SLOTS, type Pilot } from '../save/roster';
+import { NAME_LENGTH, newPilot, RANKS, SLOTS } from '../save/roster';
+import { medalLine } from '../sim/career';
 import { createCombat } from '../sim/combat';
 import { clamp } from '../sim/math';
 import {
-  loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, POD_NAMES, PODS, type Pod,
+  loadoutWeight, MAX_CARTRIDGES, MAX_FUEL, MAX_ROUNDS, maxWeight, PODS, storesFor, type Pod,
 } from '../sim/loadout';
-import { generateMission, type EnemyLine } from '../sim/mission';
-import { riskFactor, riskName, scoreMission, STYLE_NAMES, type Score, type Style } from '../sim/scoring';
+import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
 import { THREATS, UNIT_TYPES, type UnitKind } from '../sim/units';
+import { drawAirframeTop, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
+import { drawIcon } from '../ui/art/icons';
+import { drawInsignia } from '../ui/art/medals';
+import { textWidth } from '../ui/font';
 import { Gfx, H, W } from '../ui/gfx';
 import { drawBaseLabels, drawCross, drawTerrainMap, drawTroops, toScreen, troopsFrom, type MapTroop, type MapView } from '../ui/mapdraw';
 import { drawObjectives, SECTOR_VIEW } from '../ui/screens';
-import type { App, Screen } from './app';
-import type { FlightReport } from './game';
-import { saveSettings } from './settings';
+import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate, rule } from '../ui/theme';
+import { area, button } from '../ui/widgets';
+import type { App } from './app';
+import { bigText, cycle, DIM, LINE_NAMES, Menu, num, pilotLine } from './menu';
 
-const BG = '#0c1830';
-const DIM = '#7080a0';
-
-const num = (v: number) => Math.round(v).toLocaleString('en-US');
-const clockTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
-const LINE_NAMES: Record<EnemyLine, string> = { 1: '1ST LINE', 2: '2ND LINE', 3: '3RD LINE' };
-const STYLES: Style[] = ['regular', 'volunteer', 'hazardous'];
-
-function cycle<T>(list: readonly T[], v: T, dir: number): T {
-  return list[(list.indexOf(v) + dir + list.length) % list.length];
-}
-
-/** Text drawn `k` times the big font size. */
-function bigText(g: Gfx, s: string, cx: number, y: number, k: number, color: string) {
-  const c = g.ctx;
-  c.save();
-  c.translate(cx, y);
-  c.scale(k, k);
-  g.text(s, 0, 0, color, 'big', 'center');
-  c.restore();
-}
-
-function page(g: Gfx, title: string, help: string) {
-  g.rect(0, 0, W, H, BG);
-  g.rect(0, 0, W, 15, PAL.blue);
-  g.rect(0, 15, W, 1, PAL.lightBlue);
-  g.text(title, W / 2, 4, PAL.yellow, 'big', 'center');
-  g.rect(0, H - 11, W, 1, PAL.darkGrey);
-  g.text(help, W / 2, H - 7, DIM, 'small', 'center');
-}
-
-function pilotLine(p: Pilot) {
-  return `${RANKS[p.rank]} ${p.name}`;
-}
-
-abstract class Menu implements Screen {
-  protected clock = 0;
-  constructor(protected app: App) {}
-
-  update(dt: number) {
-    this.clock += dt;
-    const input = this.app.ctx.input;
-    const keys = input.takeKeys();
-    for (let i = 0; i < keys.length; i++) {
-      const { code: k, char } = keys[i];
-      // keys typed after one that changed the screen go to the new screen
-      if (this.app.current !== this) {
-        input.requeue(keys.slice(i));
-        break;
-      }
-      const ctx = this.app.ctx;
-      ctx.sound.start();
-      if (this.global(k)) continue;
-      const typing = this.typing;
-      this.key(k);
-      // the key that opens name entry types nothing into it
-      if (typing && char) this.typed([char]);
-    }
-  }
-
-  render() {
-    const d = this.app.ctx.display;
-    d.clear3D();
-    const g = d.begin2D();
-    this.draw(g);
-    // V is easy to hit by accident, so say when the sound is off
-    if (!this.app.ctx.settings.sound) g.text('SOUND OFF - V', W - 4, 5, PAL.red, 'small', 'right');
-  }
-
-  /** Pixel look and sound work on every menu, except while typing a name. */
-  private global(k: string): boolean {
-    const { settings, display, sound } = this.app.ctx;
-    if (this.typing) return false;
-    if (k === 'KeyO') {
-      settings.retro = !settings.retro;
-      display.setRetro(settings.retro);
-    } else if (k === 'KeyV') {
-      settings.sound = !settings.sound;
-      sound.setEnabled(settings.sound);
-    } else return false;
-    saveSettings(settings);
-    return true;
-  }
-
-  protected get typing() {
-    return false;
-  }
-
-  protected get blink() {
-    return Math.floor(this.clock * 2.5) % 2 === 0;
-  }
-
-  protected typed(_chars: string[]) {}
-  protected abstract key(code: string): void;
-  protected abstract draw(g: Gfx): void;
-}
 
 // ------------------------------------------------------------------------------ title
 
@@ -132,9 +41,10 @@ export class TitleScreen extends Menu {
     g.ctx.globalAlpha = 1;
     bigText(g, 'LOW LEVEL', W / 2 + 2, 52, 4, PAL.black);
     bigText(g, 'LOW LEVEL', W / 2, 50, 4, PAL.yellow);
-    g.text('AH-64A ATTACK HELICOPTER', W / 2, 90, PAL.white, 'big', 'center');
-    g.text('WESTERN EUROPE', W / 2, 102, PAL.lightBlue, 'big', 'center');
-    if (this.blink) g.text('PRESS ANY KEY', W / 2, 150, PAL.white, 'big', 'center');
+    g.text('AH-64A ATTACK HELICOPTER', W / 2, 90, PAL.white, 'bold', 'center');
+    g.text('WESTERN EUROPE', W / 2, 102, PAL.lightBlue, 'bold', 'center');
+    area(this.hits, { x: 0, y: 0, w: W, h: H }, () => this.app.rosterScreen());
+    if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 150, PAL.white, 'bold', 'center');
     g.text('O PIXEL LOOK  -  V SOUND  -  P IN FLIGHT FOR CONTROLS', W / 2, 186, DIM, 'small', 'center');
   }
 }
@@ -168,7 +78,6 @@ export class RosterScreen extends Menu {
   }
 
   protected key(code: string) {
-    const roster = this.app.roster;
     if (this.mode === 'name') {
       if (code === 'Backspace' || code === 'Delete') this.name = this.name.slice(0, -1);
       else if (code === 'Escape') this.mode = 'list';
@@ -193,165 +102,183 @@ export class RosterScreen extends Menu {
     if (code === 'ArrowUp') this.sel = (this.sel + SLOTS - 1) % SLOTS;
     else if (code === 'ArrowDown') this.sel = (this.sel + 1) % SLOTS;
     else if (code === 'Escape') this.app.title();
-    else if (code === 'Enter' || code === 'Space') {
-      if (!p) {
-        this.mode = 'name';
-        this.name = '';
-      } else if (p.status === 'active') {
-        roster.last = this.sel;
-        this.app.saveRoster();
-        this.app.summary();
-      }
-    } else if (code === 'KeyR' && p) {
+    else if (code === 'Enter' || code === 'Space') this.fly();
+    else if (code === 'KeyR' && p) {
       this.mode = 'name';
       this.name = p.name;
     } else if ((code === 'Backspace' || code === 'Delete') && p) this.mode = 'confirm';
   }
 
+  private fly() {
+    const p = this.slots[this.sel];
+    if (!p) {
+      this.mode = 'name';
+      this.name = '';
+    } else if (p.status === 'active') {
+      this.app.roster.last = this.sel;
+      this.app.saveRoster();
+      this.app.summary();
+    }
+  }
+
   protected draw(g: Gfx) {
-    page(g, 'PILOT ROSTER', 'UP/DOWN SELECT - ENTER FLY OR NEW PILOT - R RENAME - DELETE REMOVE - ESC BACK');
-    const cols = { n: 14, name: 28, rank: 132, missions: 226, score: 304 };
-    g.text('NAME', cols.name, 24, DIM, 'small');
-    g.text('RANK', cols.rank, 24, DIM, 'small');
-    g.text('MISSIONS', cols.missions, 24, DIM, 'small', 'right');
-    g.text('SCORE', cols.score, 24, DIM, 'small', 'right');
+    const P = PAPER;
+    paperPage(g);
+    g.text('PILOT ROSTER', 10, 6, P.ink, 'bold');
+    g.text('SELECT A PILOT OR SIGN UP A NEW ONE', W - 10, 7, P.text, 'small', 'right');
+    rule(g, 0, 16, W);
+    const cols = { name: 46, missions: 250, score: 308 };
+    g.text('MISSIONS', cols.missions, 20, P.text, 'small', 'right');
+    g.text('SCORE', cols.score, 20, P.text, 'small', 'right');
     this.slots.forEach((p, i) => {
-      const y = 34 + i * 18;
+      const y = 27 + i * 19;
       const sel = i === this.sel;
-      if (sel) g.rect(8, y - 4, W - 16, 15, '#203868');
-      g.text(String(i + 1), cols.n, y, sel ? PAL.yellow : DIM);
+      const row = { x: 4, y: y - 1, w: W - 8, h: 18 };
+      if (sel) g.frame(row.x, row.y, row.w, row.h, P.ink);
+      else if (this.hits.over(row) && this.mode === 'list') g.frame(row.x, row.y, row.w, row.h, '#b0b0b8');
+      if (this.mode === 'list') area(this.hits, row, () => (this.sel === i ? this.fly() : (this.sel = i)));
+      g.text(String(i + 1), 12, y + 4, sel ? P.ink : P.text, 'bold');
       if (sel && this.mode === 'name') {
-        g.text(this.name, cols.name, y, PAL.white);
-        if (this.blink) g.rect(cols.name + this.name.length * 6, y + 6, 5, 1, PAL.white);
-        g.text('TYPE A NAME, ENTER', cols.rank + 40, y + 1, PAL.lightBlue, 'small');
+        g.text(this.name, cols.name, y + 4, P.red, 'bold');
+        if (this.blink) g.rect(cols.name + textWidth(this.name, 'bold') + 1, y + 11, 6, 1, P.red);
+        g.text('TYPE A NAME, THEN ENTER', W - 10, y + 5, P.blue, 'small', 'right');
         return;
       }
       if (!p) {
-        g.text('- EMPTY -', cols.name, y, PAL.darkGrey);
+        g.text('- EMPTY -', cols.name, y + 4, '#c0c0c4', 'bold');
         return;
       }
-      const c = p.status === 'active' ? (sel ? PAL.white : PAL.grey) : PAL.red;
-      g.text(p.name, cols.name, y, c);
-      g.text(p.status === 'active' ? RANKS[p.rank] : p.status.toUpperCase(), cols.rank, y, c);
-      g.text(String(p.missions), cols.missions, y, c, 'big', 'right');
-      g.text(num(p.score), cols.score, y, c, 'big', 'right');
+      const active = p.status === 'active';
+      if (active) drawInsignia(g, { x: 22, y: y + 2, w: 18, h: 12 }, p.rank);
+      g.text(p.name, cols.name, y + 1, active ? (sel ? P.blue : P.ink) : P.red, 'bold');
+      const rank = active ? RANKS[p.rank] : p.status === 'kia' ? 'KILLED IN ACTION' : 'MISSING IN ACTION';
+      const ribbons = medalLine(p.medals);
+      g.text(ribbons ? `${rank}  ${ribbons}` : rank, cols.name, y + 10, active ? P.text : P.red, 'small');
+      g.text(String(p.missions), cols.missions, y + 4, P.ink, 'bold', 'right');
+      g.text(num(p.score), cols.score, y + 4, P.blue, 'bold', 'right');
     });
+    const p = this.slots[this.sel];
+    if (this.mode === 'list') {
+      button(g, this.hits, { x: 4, y: 185, w: 96, h: 12 }, p ? 'FLY' : 'NEW PILOT', () => this.fly(), { style: 'green', disabled: !!p && p.status !== 'active' });
+      button(g, this.hits, { x: 106, y: 185, w: 70, h: 12 }, 'RENAME', () => { this.mode = 'name'; this.name = p?.name ?? ''; }, { disabled: !p });
+      button(g, this.hits, { x: 182, y: 185, w: 70, h: 12 }, 'REMOVE', () => (this.mode = 'confirm'), { style: 'red', disabled: !p });
+      button(g, this.hits, { x: 258, y: 185, w: 58, h: 12 }, 'TITLE', () => this.app.title(), { style: 'grey' });
+    }
     if (this.mode === 'confirm') {
-      const p = this.slots[this.sel];
-      g.bevel(60, 80, 200, 40, '#f0f0f0', PAL.white, PAL.grey);
-      g.text(`REMOVE ${p?.name ?? ''}?`, W / 2, 90, PAL.darkRed, 'big', 'center');
-      g.text('Y YES  -  N NO', W / 2, 104, PAL.blue, 'big', 'center');
+      g.rect(62, 72, 200, 56, '#707078');
+      g.rect(60, 70, 200, 56, P.bg);
+      g.frame(60, 70, 200, 56, P.ink);
+      g.text(`REMOVE ${p?.name ?? ''}?`, W / 2, 80, P.red, 'bold', 'center');
+      g.text('THEIR RECORD IS LOST FOR GOOD', W / 2, 91, P.text, 'small', 'center');
+      button(g, this.hits, { x: 72, y: 104, w: 80, h: 14 }, 'YES', () => { this.slots[this.sel] = null; this.app.saveRoster(); this.mode = 'list'; }, { style: 'red' });
+      button(g, this.hits, { x: 168, y: 104, w: 80, h: 14 }, 'NO', () => (this.mode = 'list'));
     }
-  }
-}
-
-// ------------------------------------------------------------------------------ assignment
-
-export class SummaryScreen extends Menu {
-  private row = 0;
-  private static ROWS = 7;
-
-  protected key(code: string) {
-    const app = this.app;
-    const s = app.ctx.settings;
-    const dir = code === 'ArrowLeft' ? -1 : code === 'ArrowRight' ? 1 : 0;
-    if (code === 'ArrowUp') this.row = (this.row + SummaryScreen.ROWS - 1) % SummaryScreen.ROWS;
-    else if (code === 'ArrowDown') this.row = (this.row + 1) % SummaryScreen.ROWS;
-    else if (code === 'Escape') app.rosterScreen();
-    else if (code === 'Enter' || code === 'Space') {
-      const seed = Math.floor(Math.random() * 1e6);
-      const groups = createCombat(app.ctx.world, seed).groups;
-      app.mission = generateMission(seed, app.ctx.world, groups, app.roster.line);
-      app.briefing();
-    } else if (dir) {
-      if (this.row === 0) app.roster.style = cycle(STYLES, app.roster.style, dir);
-      if (this.row === 1) s.realisticFlight = !s.realisticFlight;
-      if (this.row === 2) s.realisticLanding = !s.realisticLanding;
-      if (this.row === 3) {
-        s.terrain = s.terrain === 'classic' ? 'rugged' : 'classic';
-        s.terrainChosen = true;
-        app.rebuildWorld();
-      }
-      if (this.row === 4) app.roster.line = cycle([3, 2, 1] as EnemyLine[], app.roster.line, dir);
-      if (this.row === 5) s.night = !s.night;
-      if (this.row === 6) s.training = !s.training;
-      saveSettings(s);
-      app.saveRoster();
-    }
-  }
-
-  protected draw(g: Gfx) {
-    const app = this.app;
-    const p = app.pilot;
-    const s = app.ctx.settings;
-    page(g, 'ASSIGNMENT', 'UP/DOWN CHOOSE - LEFT/RIGHT CHANGE - ENTER ORDERS - ESC ROSTER');
-    if (p) {
-      g.text(pilotLine(p), W / 2, 26, PAL.white, 'big', 'center');
-      const rep = p.reprimands > 0 ? `   REPRIMANDS ${p.reprimands}` : '';
-      g.text(`MISSIONS ${p.missions}   SCORE ${num(p.score)}   KILLS ${p.kills}${rep}`, W / 2, 37, DIM, 'small', 'center');
-    }
-    g.text('DUTY', 40, 58, DIM);
-    g.text('WESTERN EUROPE', 130, 58, PAL.grey);
-    const rows: [string, string, string][] = [
-      ['STYLE', STYLE_NAMES[app.roster.style], 'HOW FAR YOU PUT YOUR NECK OUT'],
-      ['FLIGHT', s.realisticFlight ? 'REALISTIC' : 'EASY', s.realisticFlight ? 'TORQUE, WIND, TRIM, ROCKET AIM, LONG AAA' : 'THE CRAFT HOLDS ITSELF STEADY'],
-      ['LANDING', s.realisticLanding ? 'REALISTIC' : 'EASY', s.realisticLanding ? 'LAND GENTLY OR BREAK THE GEAR' : 'FIRM LANDINGS ARE FORGIVEN'],
-      ['TERRAIN', s.terrain === 'rugged' ? 'RUGGED' : 'CLASSIC', s.terrain === 'rugged' ? 'RIDGES AND VALLEYS TO HIDE IN' : 'OPEN COUNTRY WITH PYRAMID HILLS'],
-      ['ENEMY', `${LINE_NAMES[app.roster.line]} UNITS`, app.roster.line === 1 ? 'ELITE CREWS, QUICK TO TRACK YOU' : app.roster.line === 2 ? 'TRAINED CREWS' : 'RESERVISTS, SLOW TO REACT'],
-      ['TIME', s.night ? 'NIGHT' : 'DAY', s.night ? 'DARK OUTSIDE; TADS SEES IN INFRARED' : 'GOOD VISIBILITY, FOR THEM TOO'],
-      ['TRAINING', s.training ? 'ON' : 'OFF', s.training ? 'NO DAMAGE, NO CRASHES, ENDLESS STORES' : 'A REAL MISSION, SCORED'],
-    ];
-    rows.forEach(([label, value, note], i) => {
-      const y = 67 + i * 15;
-      const sel = i === this.row;
-      if (sel) g.rect(30, y - 2, 260, 15, '#203868');
-      g.text(label, 40, y, sel ? PAL.yellow : DIM);
-      g.text(sel ? `< ${value} >` : value, 130, y, PAL.white);
-      g.text(note, 130, y + 9, DIM, 'small');
-    });
-    const risk = riskFactor({ style: app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: app.roster.line, night: s.night });
-    if (s.training) g.text('TRAINING FLIGHT - NOT SCORED', W / 2, 174, PAL.amber, 'big', 'center');
-    else g.text(`RISK: ${riskName(risk)}   SCORE X${risk.toFixed(2)}`, W / 2, 174, PAL.amber, 'big', 'center');
   }
 }
 
 // ------------------------------------------------------------------------------ briefing
 
+type BriefPage = 'orders' | 'intel' | 'map';
+
+/** "DESTROY ENEMY ARMOR" -> "Destroy enemy armor". */
+const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+const ROLE: Record<UnitKind, string> = {
+  tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
+  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', vulcan: 'OUR AIR DEFENSE',
+};
+
+/** Orders, intelligence and the sector map, on paper with a button bar like a field order. */
 export class BriefingScreen extends Menu {
-  private map = false;
+  private page: BriefPage = 'orders';
   private troops: MapTroop[] | null = null;
 
+  private sick() {
+    this.app.go(new SickCallScreen(this.app, () => this.app.briefing()));
+  }
+
   protected key(code: string) {
-    if (code === 'KeyM') this.map = !this.map;
-    else if (code === 'Escape') this.map ? (this.map = false) : this.app.summary();
-    else if (code === 'Enter' || code === 'Space') this.app.arming();
-    else if (code === 'KeyI') this.app.go(new IntelScreen(this.app));
-    else if (code === 'KeyS') this.app.go(new SickCallScreen(this.app, () => this.app.briefing()));
+    if (code === 'KeyM') this.page = this.page === 'map' ? 'orders' : 'map';
+    else if (code === 'KeyI') this.page = this.page === 'intel' ? 'orders' : 'intel';
+    else if (code === 'Escape') this.page !== 'orders' ? (this.page = 'orders') : this.app.summary();
+    else if (code === 'Enter' || code === 'Space') this.app.checklist();
+    else if (code === 'KeyS') this.sick();
   }
 
   protected draw(g: Gfx) {
     const m = this.app.mission;
     if (!m) return;
-    if (this.map) return this.drawMap(g);
-    page(g, 'MISSION ORDERS', 'M MAP - I INTEL - S SICK CALL - ENTER ARMING - ESC ASSIGNMENT');
-    const x = 14;
-    g.text(`ORDERS NO. ${m.orderNo}`, x, 24, PAL.white);
-    g.text(`H-HOUR ${m.hHour}`, W - x, 24, PAL.white, 'big', 'right');
-    g.text(`FROM: ${m.unit}`, x, 35, DIM);
-    g.text(`AREA: ${m.region}`, x, 45, DIM);
-    g.text('PRIMARY OBJECTIVE', x, 60, PAL.yellow);
-    g.text(`${m.primary.task}, GRID ${m.primary.grid}`, x, 70, PAL.white);
-    g.text('SECONDARY OBJECTIVE', x, 85, PAL.yellow);
-    g.text(`${m.secondary.task}, GRID ${m.secondary.grid}`, x, 95, PAL.white);
-    g.text('PASSWORD', x, 112, DIM);
-    g.text(m.password, x + 60, 112, PAL.lightBlue);
-    g.text('COUNTERSIGN', 170, 112, DIM);
-    g.text(m.countersign, 242, 112, PAL.lightBlue);
-    g.text(`WEATHER: WIND ${m.windKt} KT FROM ${String(m.windFrom).padStart(3, '0')}, ${m.tempF} F`, x, 128, PAL.white);
-    g.text(`ENEMY: ${LINE_NAMES[m.line]} UNITS`, x, 139, PAL.white);
-    g.text(`TAKE OFF FROM HOME BASE, GRID ${gridRef(this.app.ctx.world.home.x, this.app.ctx.world.home.z)}`, x, 150, PAL.white);
-    g.text(`MAX TAKEOFF WEIGHT ${num(maxWeight(m.tempF))} LB`, x, 161, PAL.white);
-    g.text('CHALLENGED AT A FORWARD BASE, ANSWER WITH THE COUNTERSIGN', W / 2, 176, DIM, 'small', 'center');
+    if (this.page === 'map') return this.drawMap(g);
+    paperPage(g);
+    paperBar(g, 16);
+    const tab = (x: number, w: number, label: string, p: BriefPage) =>
+      button(g, this.hits, { x, y: 2, w, h: 12 }, label, () => (this.page = p), { style: this.page === p ? 'grey' : 'cyan' });
+    tab(3, 50, 'ORDERS', 'orders');
+    tab(56, 44, 'INTEL', 'intel');
+    tab(103, 36, 'MAP', 'map');
+    button(g, this.hits, { x: 168, y: 2, w: 70, h: 12 }, 'SICK CALL', () => this.sick());
+    button(g, this.hits, { x: 252, y: 2, w: 65, h: 12 }, 'CONTINUE', () => this.app.checklist(), { style: 'green' });
+    if (this.page === 'intel') this.drawIntel(g);
+    else this.drawOrders(g);
+  }
+
+  private drawOrders(g: Gfx) {
+    const m = this.app.mission!;
+    const world = this.app.ctx.world;
+    const x = 10, w = W - 20;
+    const P = PAPER;
+    g.text('OPS ORDER', x, 22, P.ink, 'bold');
+    g.text(m.orderNo, x + 72, 22, P.blue, 'bold');
+    g.text(`H-HOUR ${m.hHour}`, W - x, 22, P.blue, 'bold', 'right');
+    g.text('ATK HEL BN,', x, 31, P.ink, 'bold');
+    g.text(m.unit, x + 84, 31, P.blue, 'bold');
+    g.text('AREA:', x, 40, P.ink, 'bold');
+    g.text(m.region, x + 40, 40, P.blue, 'bold');
+
+    let y = 53;
+    const section = (title: string, body: string) => {
+      g.text(title, x, y, P.ink, 'bold');
+      y += 9;
+      y += g.rich(body, x + 8, y, w - 8, P.text, PAPER_COLORS) + 3;
+    };
+    section('OBJECTIVES:', `Primary: {blue:${sentence(m.primary.task)}} at grid {blue:${m.primary.grid}}. ` +
+      `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.`);
+    section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
+      'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
+    section('TIME AND WEATHER:', `Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}, {blue:${m.tempF} F}. ` +
+      `Take-off weight up to {blue:${num(maxWeight(m.tempF))} lb}.`);
+    section('DEPARTURE:', `Home base grid {blue:${gridRef(world.home.x, world.home.z)}}. Rearm at {blue:ALPHA} or {blue:BRAVO}.`);
+  }
+
+  private drawIntel(g: Gfx) {
+    const m = this.app.mission!;
+    const x = 10;
+    const P = PAPER;
+    g.text('G-2 INTELLIGENCE BRIEFING:', x, 22, P.ink, 'bold');
+    const s = this.app.ctx.settings;
+    const risk = riskFactor({ style: this.app.roster.style, realisticFlight: s.realisticFlight, realisticLanding: s.realisticLanding, line: m.line, night: s.night });
+    const units = createCombat(this.app.ctx.world, m.seed).units.filter((u) => u.enemy);
+    const counts = new Map<UnitKind, number>();
+    for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
+    // the dangerous ones first
+    const order: UnitKind[] = ['hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
+    const rough = (n: number) => (n === 1 ? 'One' : n <= 3 ? 'A few' : n <= 6 ? 'Several' : 'Many');
+    let y = 31;
+    y += g.rich(`Expect {blue:${LINE_NAMES[m.line].toLowerCase()}} enemy units in the sector:`, x, y, W - 20, P.text, PAPER_COLORS) + 1;
+    for (const k of order) {
+      const n = counts.get(k);
+      if (!n) continue;
+      const t = THREATS[k];
+      const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
+        : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
+        : 'NO THREAT TO AIRCRAFT';
+      const danger = k === 'hind' || t?.track === 'radar' || t?.weapon === 'sam';
+      g.text(UNIT_TYPES[k].name, x + 8, y, danger ? P.red : P.ink, 'bold');
+      g.text(rough(n), W - x, y, P.blue, 'body', 'right');
+      g.text(`${ROLE[k]} - ${threat}`, x + 8, y + 8, P.text, 'small');
+      y += 14;
+    }
+    g.rich(`Overall, G-2 rates this mission {blue:${sentence(riskName(risk))}}.`, x, y + 1, W - 20, P.text, PAPER_COLORS);
   }
 
   private drawMap(g: Gfx) {
@@ -382,54 +309,9 @@ export class BriefingScreen extends Menu {
     g.text('FORWARD', 302, 100, PAL.white, 'small', 'center');
     g.text('BASES', 302, 107, PAL.white, 'small', 'center');
     g.text('REARM', 302, 114, PAL.white, 'small', 'center');
-    g.text('M BACK', 302, 150, PAL.white, 'small', 'center');
+    button(g, this.hits, { x: 288, y: 146, w: 28, h: 12 }, 'M', () => (this.page = 'orders'), { style: 'grey', sub: undefined });
+    g.text('BACK', 302, 161, PAL.white, 'small', 'center');
     g.text('ORDERS', 18, 8, PAL.amber, 'small', 'center');
-  }
-}
-
-// ------------------------------------------------------------------------------ intel
-
-const ROLE: Record<UnitKind, string> = {
-  tank: 'MAIN BATTLE TANK', bmp: 'APC WITH SAM TEAM', btr: 'WHEELED APC', zsu: 'AIR DEFENSE GUN', s60: 'HEAVY AA GUN', sa9: 'MISSILE LAUNCHER',
-  truck: 'SUPPLY TRUCK', infantry: 'INFANTRY, SAM TEAMS', bunker: 'MG BUNKER', hind: 'ATTACK HELICOPTER', vulcan: 'OUR AIR DEFENSE',
-};
-
-/** What the enemy has in the sector, as intelligence sees it: types sure, numbers rough. */
-export class IntelScreen extends Menu {
-  protected key(code: string) {
-    if (code === 'Escape' || code === 'Enter' || code === 'Space' || code === 'KeyI') this.app.briefing();
-    else if (code === 'KeyS') this.app.go(new SickCallScreen(this.app, () => this.app.briefing()));
-  }
-
-  protected draw(g: Gfx) {
-    const m = this.app.mission;
-    if (!m) return;
-    page(g, 'INTELLIGENCE', 'ENTER BACK TO ORDERS - S SICK CALL');
-    const units = createCombat(this.app.ctx.world, m.seed).units.filter((u) => u.enemy);
-    const counts = new Map<UnitKind, number>();
-    for (const u of units) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1);
-    // the dangerous ones first
-    const order: UnitKind[] = ['hind', 'sa9', 's60', 'zsu', 'infantry', 'bmp', 'bunker', 'tank', 'btr', 'truck'];
-    const rough = (n: number) => (n === 1 ? 'ONE' : n <= 3 ? 'A FEW' : n <= 6 ? 'SEVERAL' : 'MANY');
-    g.text(`EXPECTED IN THE SECTOR - ${LINE_NAMES[m.line]} UNITS`, W / 2, 21, PAL.lightBlue, 'small', 'center');
-    let y = 31;
-    for (const k of order) {
-      const n = counts.get(k);
-      if (!n) continue;
-      const t = THREATS[k];
-      const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
-        : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
-        : 'NO THREAT TO AIRCRAFT';
-      const danger = k === 'hind' || t?.track === 'radar' || t?.weapon === 'sam';
-      g.text(UNIT_TYPES[k].name, 16, y, danger ? PAL.amber : PAL.white);
-      g.text(rough(n), 304, y, DIM, 'big', 'right');
-      g.text(`${ROLE[k]} - ${threat}`, 16, y + 8, DIM, 'small');
-      y += 14;
-    }
-    const tip = m.line === 1 ? 'ELITE CREWS TRACK YOU FAST. STAY LOW AND KEEP MOVING'
-      : m.line === 2 ? 'TRAINED CREWS. HUG THE GROUND NEAR AIR DEFENSES'
-      : 'RESERVISTS ARE SLOW, BUT A SAM IS STILL A SAM';
-    g.text(tip, W / 2, 178, PAL.lightBlue, 'small', 'center');
   }
 }
 
@@ -441,27 +323,36 @@ export class SickCallScreen extends Menu {
     super(app);
   }
 
+  private report() {
+    const p = this.app.pilot;
+    if (p) {
+      p.reprimands++;
+      this.app.saveRoster();
+    }
+    this.app.mission = null;
+    this.app.summary();
+  }
+
   protected key(code: string) {
-    if (code === 'KeyY') {
-      const p = this.app.pilot;
-      if (p) {
-        p.reprimands++;
-        this.app.saveRoster();
-      }
-      this.app.mission = null;
-      this.app.summary();
-    } else if (code === 'KeyN' || code === 'Escape') this.back();
+    if (code === 'KeyY') this.report();
+    else if (code === 'KeyN' || code === 'Escape') this.back();
   }
 
   protected draw(g: Gfx) {
-    page(g, 'SICK CALL', 'Y REPORT SICK - N BACK TO THE MISSION');
+    const P = PAPER;
+    paperPage(g);
     const p = this.app.pilot;
-    g.text(p ? pilotLine(p) : '', W / 2, 50, PAL.white, 'big', 'center');
-    g.text('REPORT SICK AND SIT THIS MISSION OUT?', W / 2, 80, PAL.white, 'big', 'center');
-    g.text('THE FLIGHT SURGEON WILL GROUND YOU, BUT YOUR', W / 2, 100, DIM, 'big', 'center');
-    g.text('RECORD GETS A REPRIMAND. REPRIMANDS SLOW PROMOTION.', W / 2, 111, DIM, 'big', 'center');
-    if (p && p.reprimands > 0) g.text(`REPRIMANDS SO FAR: ${p.reprimands}`, W / 2, 132, PAL.amber, 'big', 'center');
-    if (this.blink) g.text('Y / N', W / 2, 160, PAL.yellow, 'big', 'center');
+    g.text('SICK CALL', 10, 14, P.red, 'bold');
+    if (p) g.text(pilotLine(p), 10, 24, P.blue, 'bold');
+    let y = 44;
+    g.text('REPORT SICK?', 10, y, P.ink, 'bold');
+    y += 12;
+    y += g.rich('The flight surgeon will ground you for this mission, but your record gets a {red:reprimand}. ' +
+      'Reprimands slow promotion.', 18, y, W - 28, P.text, PAPER_COLORS);
+    if (p && p.reprimands > 0) g.rich(`Reprimands so far: {red:${p.reprimands}}`, 18, y + 8, W - 28, P.text, PAPER_COLORS);
+    button(g, this.hits, { x: 10, y: 168, w: 120, h: 22 }, 'YES,', () => this.report(), { style: 'cyan', sub: 'REPORT SICK' });
+    button(g, this.hits, { x: 190, y: 168, w: 120, h: 22 }, 'NO, BACK', () => this.back(), { style: 'cyan', sub: 'TO THE MISSION' });
+    g.text('Y / N', W / 2, 176, P.text, 'big', 'center');
   }
 }
 
@@ -470,118 +361,174 @@ export class SickCallScreen extends Menu {
 type ArmRow = 'outer' | 'inner' | 'tips' | 'rounds' | 'fuel' | 'chaff' | 'flares';
 const ARM_ROWS: ArmRow[] = ['outer', 'inner', 'tips', 'rounds', 'fuel', 'chaff', 'flares'];
 
+const STATION_NAMES: Record<Station, string> = { outer: 'OUTBOARD PAIR', inner: 'INBOARD PAIR', tips: 'WINGTIPS' };
+
+interface Tile {
+  icon: WeaponIcon;
+  lines: [string, string];
+  /** What goes on the station; null for the Sidewinder, which only fits the wingtips. */
+  pod: Pod | null;
+}
+
+const TILES: Tile[] = [
+  { icon: 'hellfire', lines: ['AGM-114A', 'HELLFIRE'], pod: 'hellfire' },
+  { icon: 'rockets7', lines: ['2.75" FFAR', 'POD X 7'], pod: 'rockets7' },
+  { icon: 'sidewinder', lines: ['AIM-9L', 'SIDEWINDER'], pod: null },
+  { icon: 'rockets19', lines: ['2.75" FFAR', 'POD X 19'], pod: 'rockets19' },
+];
+
+/** Stores come off the wings by station pairs; cannon, fuel and decoys by +/- bars. */
 export class ArmingScreen extends Menu {
   private row = 0;
+  private station: Station = 'outer';
   private warnAt = -9;
 
   private get limit() {
     return maxWeight(this.app.mission?.tempF ?? 59);
   }
 
-  protected key(code: string) {
-    const l = this.app.loadout;
-    const dir = code === 'ArrowLeft' ? -1 : code === 'ArrowRight' ? 1 : 0;
-    if (code === 'ArrowUp') this.row = (this.row + ARM_ROWS.length - 1) % ARM_ROWS.length;
-    else if (code === 'ArrowDown') this.row = (this.row + 1) % ARM_ROWS.length;
-    else if (code === 'Escape') this.app.briefing();
-    else if (code === 'KeyS') this.app.go(new SickCallScreen(this.app, () => this.app.arming()));
-    else if (code === 'Enter' || code === 'Space') {
-      if (loadoutWeight(l) > this.limit) this.warnAt = this.clock;
-      else this.app.transit();
-    } else if (dir) {
-      const r = ARM_ROWS[this.row];
-      if (r === 'outer' || r === 'inner') l[r] = cycle(PODS, l[r], dir);
-      if (r === 'tips') l.sidewinders = !l.sidewinders;
-      if (r === 'rounds') l.rounds = clamp(l.rounds + dir * 100, 0, MAX_ROUNDS);
-      if (r === 'fuel') l.fuel = clamp(l.fuel + dir * 20, 100, MAX_FUEL);
-      if (r === 'chaff' || r === 'flares') l[r] = clamp(l[r] + dir * 5, 0, MAX_CARTRIDGES);
-    }
+  private setRow(i: number) {
+    this.row = (i + ARM_ROWS.length) % ARM_ROWS.length;
+    const r = ARM_ROWS[this.row];
+    if (r === 'outer' || r === 'inner' || r === 'tips') this.station = r;
   }
 
-  private value(r: ArmRow): string {
+  private change(r: ArmRow, dir: number) {
     const l = this.app.loadout;
-    switch (r) {
-      case 'outer':
-      case 'inner':
-        return `2 X ${POD_NAMES[l[r]]}`;
-      case 'tips':
-        return l.sidewinders ? '2 X AIM-9 SIDEWINDER' : 'EMPTY';
-      case 'rounds':
-        return `${num(l.rounds)} ROUNDS 30MM`;
-      case 'fuel':
-        return `${l.fuel} GALLONS`;
-      default:
-        return `${l[r]} CARTRIDGES`;
+    if (r === 'outer' || r === 'inner') l[r] = cycle(PODS, l[r], dir);
+    if (r === 'tips') l.sidewinders = !l.sidewinders;
+    if (r === 'rounds') l.rounds = clamp(l.rounds + dir * 100, 0, MAX_ROUNDS);
+    if (r === 'fuel') l.fuel = clamp(l.fuel + dir * 20, 100, MAX_FUEL);
+    if (r === 'chaff' || r === 'flares') l[r] = clamp(l[r] + dir * 5, 0, MAX_CARTRIDGES);
+  }
+
+  /** Put a weapon on the chosen station pair; picking what is already there takes it off. */
+  private load(t: Tile) {
+    const l = this.app.loadout;
+    if (t.pod === null) {
+      this.setRow(ARM_ROWS.indexOf('tips'));
+      l.sidewinders = !l.sidewinders;
+      return;
     }
+    if (this.station === 'tips') this.station = 'outer';
+    this.setRow(ARM_ROWS.indexOf(this.station));
+    l[this.station] = l[this.station] === t.pod ? 'empty' : t.pod;
+  }
+
+  private clear() {
+    Object.assign(this.app.loadout, { inner: 'empty', outer: 'empty', sidewinders: false, rounds: 0, fuel: 100, chaff: 0, flares: 0 });
+  }
+
+  private accept() {
+    if (loadoutWeight(this.app.loadout) > this.limit) this.warnAt = this.clock;
+    else this.app.transit();
+  }
+
+  private sick() {
+    this.app.go(new SickCallScreen(this.app, () => this.app.arming()));
+  }
+
+  protected key(code: string) {
+    const dir = code === 'ArrowLeft' || code === 'Minus' ? -1 : code === 'ArrowRight' || code === 'Equal' ? 1 : 0;
+    if (code === 'ArrowUp') this.setRow(this.row - 1);
+    else if (code === 'ArrowDown' || code === 'Tab') this.setRow(this.row + 1);
+    else if (code === 'Escape') this.app.briefing();
+    else if (code === 'KeyS') this.sick();
+    else if (code === 'KeyC') this.clear();
+    else if (code === 'Enter' || code === 'Space') this.accept();
+    else if (dir) this.change(ARM_ROWS[this.row], dir);
   }
 
   protected draw(g: Gfx) {
-    page(g, 'ARMING - AH-64A', 'ARROWS CHOOSE AND CHANGE - ENTER ACCEPT - S SICK CALL - ESC ORDERS');
-    this.drawCraft(g);
-    const labels: Record<ArmRow, string> = {
-      outer: 'OUTBOARD', inner: 'INBOARD', tips: 'WINGTIPS', rounds: 'CANNON', fuel: 'FUEL', chaff: 'CHAFF', flares: 'FLARES',
-    };
-    ARM_ROWS.forEach((r, i) => {
-      const y = 88 + i * 11;
-      const sel = i === this.row;
-      if (sel) g.rect(20, y - 2, 280, 11, '#203868');
-      g.text(labels[r], 30, y, sel ? PAL.yellow : DIM);
-      g.text(sel ? `< ${this.value(r)} >` : this.value(r), 110, y, PAL.white);
-    });
-    const gross = loadoutWeight(this.app.loadout);
-    const over = gross > this.limit;
-    g.text(`GROSS ${num(gross)} LB`, 30, 168, over ? PAL.red : PAL.white);
-    g.text(`MAX ${num(this.limit)} LB`, 290, 168, PAL.white, 'big', 'right');
-    // bar from 17,000 lb to 5% over the limit
-    const lo = 17000, hi = this.limit * 1.05;
-    const bx = 30, bw = 260;
-    const fx = (w: number) => bx + (clamp(w, lo, hi) - lo) / (hi - lo) * bw;
-    g.rect(bx, 178, bw, 5, PAL.darkGrey);
-    g.rect(bx, 178, fx(gross) - bx, 5, over ? PAL.red : PAL.green);
-    g.rect(Math.round(fx(this.limit)), 176, 1, 9, PAL.white);
-    if (over && (this.clock - this.warnAt < 2 ? this.blink : true)) g.text('OVERWEIGHT', W / 2, 168, PAL.red, 'big', 'center');
-  }
-
-  /** Front view of the stub wings with what hangs on each station. */
-  private drawCraft(g: Gfx) {
     const l = this.app.loadout;
-    const cx = W / 2, wy = 44;
-    g.rect(cx - 72, wy - 1, 144, 3, PAL.panelHi);
-    g.circle(cx, wy - 6, 11, PAL.panel, PAL.panelHi);
-    g.circle(cx, wy - 10, 5, '#304060', PAL.grey); // canopy
-    g.rect(cx - 1, wy - 26, 2, 9, PAL.grey); // rotor mast
-    g.rect(cx - 60, wy - 26, 120, 1, PAL.grey);
-    g.rect(cx - 6, wy + 4, 12, 3, PAL.darkGrey); // gun turret
-    g.rect(cx - 1, wy + 7, 2, 6, PAL.darkGrey);
-    const hl = (this.row === 0 ? 'outer' : this.row === 1 ? 'inner' : this.row === 2 ? 'tips' : null) as 'outer' | 'inner' | 'tips' | null;
-    for (const side of [-1, 1]) {
-      this.pod(g, cx + side * 50, wy + 2, l.outer, hl === 'outer');
-      this.pod(g, cx + side * 28, wy + 2, l.inner, hl === 'inner');
-      const tx = cx + side * 72;
-      if (l.sidewinders) {
-        g.circle(tx, wy + 7, 3, PAL.grey);
-        g.line(tx - 5, wy + 7, tx + 5, wy + 7, PAL.grey);
-        g.line(tx, wy + 3, tx, wy + 11, PAL.grey);
-      }
-      if (hl === 'tips') g.frame(tx - 7, wy + 1, 15, 13, PAL.yellow);
-    }
-  }
+    const focus = ARM_ROWS[this.row];
+    g.rect(0, 0, W, H, METAL.lo);
+    plate(g, 0, 0, W, 182, false);
+    grooves(g, 0, 182, W, 18);
 
-  private pod(g: Gfx, x: number, y: number, p: Pod, hl: boolean) {
-    g.rect(x - 1, y, 2, 3, PAL.darkGrey); // pylon
-    if (p === 'hellfire') {
-      for (const dx of [-3, 3]) for (const dy of [7, 14]) g.circle(x + dx, y + dy, 2.6, '#c0c0b0', PAL.darkGrey);
-      g.rect(x - 7, y + 3, 14, 1, PAL.darkGrey);
-    } else if (p === 'rockets19' || p === 'rockets7') {
-      const r = p === 'rockets19' ? 7 : 5;
-      g.circle(x, y + 3 + r, r, '#506048', PAL.grey);
-      for (let i = 0; i < (p === 'rockets19' ? 6 : 4); i++) {
-        const [px, py] = g.polar(x, y + 3 + r, r * 0.55, i * (360 / (p === 'rockets19' ? 6 : 4)));
-        g.circle(px, py, 0.8, PAL.black);
+    // --- the airframe, stations clickable
+    inset(g, 5, 5, 104, 174);
+    g.clip(5, 5, 104, 174, () => {
+      const boxes = drawAirframeTop(g, { cx: 57, top: 9, s: 0.86 }, l, this.station, this.clock);
+      for (const st of ['outer', 'inner', 'tips'] as Station[]) {
+        for (const b of boxes[st]) area(this.hits, b, () => this.setRow(ARM_ROWS.indexOf(st)));
       }
-      g.circle(x, y + 3 + r, 0.8, PAL.black);
-    }
-    if (hl) g.frame(x - 9, y - 1, 19, 22, PAL.yellow);
+    });
+    g.text(STATION_NAMES[this.station], 57, 162, METAL.title, 'bold', 'center');
+    g.text('CLICK STATION THEN WEAPON', 57, 172, METAL.hi, 'small', 'center');
+
+    // --- +/- bars on blue
+    const bx = 114, bw = 202;
+    g.rect(bx, 4, bw, 50, METAL.lo);
+    g.rect(bx + 1, 5, bw - 2, 48, METAL.sky);
+    g.text('ARMING YOUR AH-64A', bx + bw / 2, 8, METAL.title, 'bold', 'center');
+    const bars: [ArmRow, string, number, number][] = [
+      ['rounds', '30MM ROUNDS', l.rounds, MAX_ROUNDS], ['fuel', 'FUEL', l.fuel, MAX_FUEL],
+      ['chaff', 'CHAFF', l.chaff, MAX_CARTRIDGES], ['flares', 'FLARES', l.flares, MAX_CARTRIDGES],
+    ];
+    bars.forEach(([r, label, v, max], i) => {
+      const y = 19 + i * 8.5;
+      const sel = focus === r;
+      button(g, this.hits, { x: bx + 5, y, w: 24, h: 7 }, '-', () => { this.setRow(ARM_ROWS.indexOf(r)); this.change(r, -1); }, { style: 'green', font: 'big' });
+      button(g, this.hits, { x: bx + bw - 29, y, w: 24, h: 7 }, '+', () => { this.setRow(ARM_ROWS.indexOf(r)); this.change(r, 1); }, { style: 'green', font: 'big' });
+      // rail with a fill showing how full
+      const rx = bx + 31, rw = bw - 62;
+      g.rect(rx, y + 3, rw, 1, METAL.skyHi);
+      g.rect(rx, y + 5, Math.round(rw * (v / max)), 1, sel ? METAL.title : METAL.readout);
+      const tw = textWidth(label) + 6;
+      g.rect(bx + bw / 2 - tw / 2, y, tw, 7, METAL.sky);
+      g.text(label, bx + bw / 2, y, sel ? METAL.title : '#ffffff', 'big', 'center');
+      area(this.hits, { x: rx, y, w: rw, h: 7 }, () => this.setRow(ARM_ROWS.indexOf(r)));
+    });
+
+    // --- weapon tiles
+    TILES.forEach((t, i) => {
+      const x = bx + 3 + (i % 2) * 101, y = 59 + Math.floor(i / 2) * 24;
+      const fits = t.pod === null || this.station !== 'tips';
+      // frame what hangs on the chosen station
+      const loaded = this.station === 'tips' ? t.pod === null && l.sidewinders : l[this.station] === t.pod;
+      const icon = { x, y, w: 22, h: 20 }, name = { x: x + 25, y, w: 70, h: 20 };
+      const hover = this.hits.over({ x, y, w: 95, h: 20 });
+      inset(g, icon.x, icon.y, icon.w, icon.h, hover ? '#3048e0' : METAL.sky);
+      drawWeaponIcon(g, icon, t.icon, !fits);
+      inset(g, name.x, name.y, name.w, name.h);
+      t.lines.forEach((s, k) => g.text(s, name.x + name.w / 2, name.y + 2 + k * 9, fits ? '#ffffff' : '#606870', 'bold', 'center'));
+      if (loaded) g.frame(x - 2, y - 2, 99, 24, METAL.title);
+      area(this.hits, { x, y, w: 95, h: 20 }, () => this.load(t));
+    });
+
+    // --- readout
+    const rx = 116, ry = 110;
+    inset(g, rx, ry, 198, 69);
+    const st = storesFor(l);
+    const per = (p: Pod, n: number) => 2 * ((l.inner === p ? n : 0) + (l.outer === p ? n : 0));
+    const pad = (v: number, n: number) => String(v).padStart(n, '0');
+    const left: [string, string][] = [['30MM RDS', pad(l.rounds, 4)], ['FUEL', pad(l.fuel, 4)], ['CHAFF', pad(l.chaff, 4)], ['FLARES', pad(l.flares, 4)]];
+    const right: [string, string][] = [['HELLFIRE', pad(st.hellfire, 2)], ['FFAR X7', pad(per('rockets7', 7), 2)], ['FFAR X19', pad(per('rockets19', 19), 2)], ['AIM-9L', pad(st.sidewinder, 2)]];
+    const col = (rows: [string, string][], lx: number) => rows.forEach(([k, v], i) => {
+      const y = ry + 4 + i * 9;
+      g.text(k, lx, y, '#ffffff', 'big', 'right');
+      g.text(':', lx + 3, y, METAL.green, 'big');
+      g.text(v, lx + 9, y, METAL.readout, 'bold');
+    });
+    col(left, rx + 56);
+    col(right, rx + 156);
+    for (let x = rx + 4; x < rx + 194; x += 4) g.rect(x, ry + 41, 1, 1, METAL.face);
+    const gross = loadoutWeight(l);
+    const over = gross > this.limit;
+    const flash = over && (this.clock - this.warnAt < 2 ? this.blink : true);
+    g.text('CURRENT WEIGHT', rx + 104, ry + 46, '#ffffff', 'bold', 'right');
+    g.text(':', rx + 107, ry + 46, METAL.green, 'big');
+    g.text(String(gross), rx + 114, ry + 46, over ? '#ff4030' : METAL.readout, 'bold');
+    g.text('MAXIMUM WEIGHT', rx + 104, ry + 57, '#ffffff', 'bold', 'right');
+    g.text(':', rx + 107, ry + 57, METAL.green, 'big');
+    g.text(String(this.limit), rx + 114, ry + 57, METAL.readout, 'bold');
+    if (flash) g.text('OVER', rx + 190, ry + 46, '#ff4030', 'bold', 'right');
+
+    // --- buttons
+    button(g, this.hits, { x: 8, y: 185, w: 98, h: 12 }, 'SICK CALL', () => this.sick(), { style: 'grey' });
+    button(g, this.hits, { x: 116, y: 185, w: 90, h: 12 }, 'CLEAR', () => this.clear(), { style: 'red' });
+    button(g, this.hits, { x: 214, y: 185, w: 100, h: 12 }, 'CONTINUE', () => this.accept(), { style: 'red' });
   }
 }
 
@@ -596,96 +543,48 @@ export class TransitScreen extends Menu {
   protected draw(g: Gfx) {
     const m = this.app.mission;
     if (!m) return;
-    page(g, 'TRANSIT', 'SPACE MAN THE AIRCRAFT - ESC ARMING');
-    const lines: [string, string][] = [
-      ['YOUR AH-64A IS ARMED AND FUELED', PAL.white],
-      ['AT HOME BASE. START BOTH ENGINES,', PAL.white],
-      ['ENGAGE THE ROTOR AND TAKE OFF.', PAL.white],
-      ['', PAL.white],
-      [`PRIMARY:   ${m.primary.label} AT ${m.primary.grid}`, PAL.yellow],
-      [`SECONDARY: ${m.secondary.label} AT ${m.secondary.grid}`, PAL.yellow],
-      [`PASSWORD ${m.password}  COUNTERSIGN ${m.countersign}`, PAL.lightBlue],
-      ['', PAL.white],
-      ['THE INS IS SET ON THE PRIMARY.', DIM],
-      ['P PAUSES AND LISTS THE CONTROLS.', DIM],
-    ];
-    lines.forEach(([s, c], i) => g.text(s, W / 2, 40 + i * 12, c, 'big', 'center'));
-    if (this.blink) g.text('PRESS SPACE', W / 2, 172, PAL.white, 'big', 'center');
+    const P = PAPER;
+    paperPage(g);
+    g.text('PROCEEDING TO HELIBASE', W / 2, 12, P.ink, 'bold', 'center');
+    drawIcon(g, { x: W / 2 - 30, y: 26, w: 60, h: 44 }, 'fly');
+    let y = 80;
+    y += g.rich('Your AH-64A is armed and fueled at home base. Start {blue:both engines} (1 and 2), engage the {blue:rotor} (3) and take off.', 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    y += g.rich(`Primary: {blue:${m.primary.label}} at {blue:${m.primary.grid}}. Secondary: {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`, 14, y, W - 28, P.text, PAPER_COLORS) + 6;
+    g.rich('The INS is set on the primary. {blue:P} pauses and lists the controls.', 14, y, W - 28, P.text, PAPER_COLORS);
+    button(g, this.hits, { x: 4, y: 182, w: 96, h: 14 }, 'BACK', () => this.app.arming(), { style: 'grey' });
+    button(g, this.hits, { x: 180, y: 182, w: 136, h: 14 }, 'MAN THE AIRCRAFT', () => this.app.fly(), { style: 'green' });
   }
 }
 
-// ------------------------------------------------------------------------------ debrief
+// ------------------------------------------------------------------------------ checklist
 
-export class DebriefScreen extends Menu {
-  private score: Score;
-  private before: number;
-
-  constructor(app: App, private r: FlightReport) {
-    super(app);
-    this.score = scoreMission({ ...r, risk: app.risk });
-    const p = app.pilot;
-    this.before = p?.score ?? 0;
-    if (p && !r.training) {
-      recordMission(p, this.score.total, r.kills.length);
-      app.saveRoster();
-    }
-  }
-
+/** A last look at what matters before arming: the countersign, the targets, time and weather. */
+export class ChecklistScreen extends Menu {
   protected key(code: string) {
-    if (code === 'Enter' || code === 'Space' || code === 'Escape') this.app.summary();
-  }
-
-  private killText(): string {
-    if (this.r.kills.length === 0) return 'NO ENEMY UNITS DESTROYED';
-    const counts = new Map<UnitKind, number>();
-    for (const k of this.r.kills) counts.set(k, (counts.get(k) ?? 0) + 1);
-    return 'DESTROYED: ' + [...counts].map(([k, n]) => `${n} ${UNIT_TYPES[k].name}`).join(', ');
+    if (code === 'Enter' || code === 'Space' || code === 'KeyY') this.app.arming();
+    else if (code === 'Escape' || code === 'KeyN') this.app.briefing();
   }
 
   protected draw(g: Gfx) {
-    const app = this.app;
-    const m = app.mission;
-    const p = app.pilot;
-    const r = this.r;
-    const s = this.score;
-    page(g, 'DEBRIEFING', 'ENTER CONTINUE');
-    if (p) g.text(pilotLine(p), W / 2, 22, PAL.white, 'big', 'center');
-    g.text(`ORDERS ${m?.orderNo ?? ''}   FLIGHT TIME ${clockTime(r.elapsed)}`, W / 2, 32, DIM, 'small', 'center');
-    const bad = r.ending === 'crash';
-    // the kill line is shown in full below
-    r.lines.filter((l) => !l.includes('ENEMY UNIT')).slice(0, 3).forEach((l, i) => g.text(l, 16, 42 + i * 10, bad ? PAL.red : PAL.white));
-    const obj = (label: string, done: boolean, y: number) => {
-      g.text(label, 16, y, DIM);
-      g.text(done ? 'ACHIEVED' : 'NOT ACHIEVED', 130, y, done ? PAL.green : PAL.red);
+    const m = this.app.mission;
+    if (!m) return;
+    const P = PAPER;
+    paperPage(g);
+    g.text('ATK HEL BN,', 10, 10, P.ink, 'bold');
+    g.text(m.unit, 94, 10, P.blue, 'bold');
+    g.text('PRE-FLIGHT CHECKLIST:', 10, 19, P.red, 'bold');
+    let y = 34;
+    const item = (q: string, body: string) => {
+      g.text(q, 10, y, P.ink, 'bold');
+      y += 10;
+      y += g.rich(body, 22, y, W - 32, P.text, PAPER_COLORS) + 6;
     };
-    obj('PRIMARY', r.primary, 76);
-    obj('SECONDARY', r.secondary, 86);
-    const words = this.killText().split(' ');
-    let line = '';
-    let y = 98;
-    for (const w of words) {
-      if ((line + ' ' + w).length > 74) {
-        g.text(line, 16, y, PAL.grey, 'small');
-    if (r.friendlyKills > 0) g.text(`FRIENDLY UNITS DESTROYED: ${r.friendlyKills}`, 16, y + 8, PAL.red, 'small');
-        y += 7;
-        line = w;
-      } else line = line ? `${line} ${w}` : w;
-    }
-    g.text(line, 16, y, PAL.grey, 'small');
-    g.rect(16, 120, W - 32, 1, PAL.darkGrey);
-    if (r.ending === 'abort') {
-      g.text('MISSION ABORTED - NO CREDIT', W / 2, 132, PAL.red, 'big', 'center');
-    } else {
-      g.text(`OBJECTIVES ${num(s.objectives)}   TARGETS ${num(s.targets)}`, W / 2, 126, PAL.white, 'small', 'center');
-      const surv = r.ending === 'base' ? 'LANDED AT BASE' : r.ending === 'field' ? 'LANDED IN THE FIELD' : 'CRASHED';
-      g.text(`RISK X${app.risk.toFixed(2)}   TIME X${s.timeFactor.toFixed(2)}   ${surv} X${s.survival.toFixed(1)}`, W / 2, 134, PAL.white, 'small', 'center');
-      g.text(`MISSION RATED ${s.rating}`, W / 2, 146, s.rating === 'POOR' ? PAL.red : PAL.green, 'big', 'center');
-    }
-    if (r.training) {
-      g.text('TRAINING FLIGHT - NOT SCORED', W / 2, 160, PAL.amber, 'big', 'center');
-      return;
-    }
-    g.text(`MISSION SCORE ${num(s.total)}`, W / 2, 160, PAL.yellow, 'big', 'center');
-    g.text(`CAREER ${num(this.before)} + ${num(s.total)} = ${num(this.before + s.total)}`, W / 2, 174, PAL.white, 'big', 'center');
+    item('DO YOU KNOW YOUR COUNTERSIGN?', `A base asks {blue:${m.password}}; you answer {blue:${m.countersign}}. Get it wrong and {red:our own guns open fire}.`);
+    item('DO YOU KNOW YOUR TARGETS?', `Primary {blue:${m.primary.label}} at grid {blue:${m.primary.grid}}, secondary {blue:${m.secondary.label}} at {blue:${m.secondary.grid}}.`);
+    const night = this.app.ctx.settings.night;
+    item('REMEMBER THE TIME AND WEATHER', `It is a {blue:${night ? 'night' : 'day'}} mission. Wind {blue:${m.windKt} kts} from {blue:${String(m.windFrom).padStart(3, '0')}}. At {blue:${m.tempF} F} you can lift {blue:${num(maxWeight(m.tempF))} lb}.`);
+    button(g, this.hits, { x: 6, y: 172, w: 110, h: 22 }, 'YES,', () => this.app.arming(), { sub: 'CONTINUE' });
+    button(g, this.hits, { x: 204, y: 172, w: 110, h: 22 }, 'NO, RETURN', () => this.app.briefing(), { sub: 'TO BRIEFING' });
   }
 }
+

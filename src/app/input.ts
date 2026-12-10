@@ -17,6 +17,8 @@ export class Input {
   private pressed: KeyPress[] = [];
   private clicks: [number, number][] = [];
   shift = false;
+  /** Last mouse position in logical pixels, null once it leaves the screen. */
+  mouse: [number, number] | null = null;
 
   constructor(target: Window, clickTarget: HTMLElement, toLogical: (x: number, y: number) => [number, number]) {
     target.addEventListener('keydown', (e) => {
@@ -32,6 +34,8 @@ export class Input {
     });
     target.addEventListener('blur', () => this.down.clear());
     clickTarget.addEventListener('mousedown', (e) => this.clicks.push(toLogical(e.clientX, e.clientY)));
+    clickTarget.addEventListener('mousemove', (e) => (this.mouse = toLogical(e.clientX, e.clientY)));
+    clickTarget.addEventListener('mouseleave', () => (this.mouse = null));
   }
 
   held(code: string): boolean {

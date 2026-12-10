@@ -1,5 +1,5 @@
 // Drawing helpers on the 320 x 200 logical screen.
-import { drawText, textWidth, type FontName } from './font';
+import { drawText, FONTS, lineHeight, parseRich, textWidth, wrapRich, type FontName } from './font';
 
 export const W = 320;
 export const H = 200;
@@ -96,6 +96,26 @@ export class Gfx {
     drawText(this.ctx, s, ox, y, color, font);
   }
 
+  /** Wrapped text with coloured spans ("{red:SA-7} missiles"). Returns the height used. */
+  rich(s: string, x: number, y: number, width: number, color: string, colors: Record<string, string> = {}, font: FontName = 'body', lineH = lineHeight(font)): number {
+    const lines = wrapRich(parseRich(s, color, colors), width, font);
+    lines.forEach((line, i) => {
+      let cx = x;
+      for (const sp of line) {
+        drawText(this.ctx, sp.text, cx, y + i * lineH, sp.color, font);
+        cx += textWidth(sp.text, font) + FONTS[font].gap;
+      }
+    });
+    return lines.length * lineH;
+  }
+
+  /** Fill with a two-colour checkerboard, one logical pixel per square. */
+  dither(x: number, y: number, w: number, h: number, a: string, b: string) {
+    const c = this.ctx;
+    c.fillStyle = checker(c, a, b);
+    c.fillRect(x, y, w, h);
+  }
+
   clip(x: number, y: number, w: number, h: number, fn: () => void) {
     const c = this.ctx;
     c.save();
@@ -115,4 +135,28 @@ export class Gfx {
     fn();
     c.restore();
   }
+}
+
+const patterns = new Map<string, CanvasPattern>();
+
+/** A 2 x 2 checker pattern; the canvas transform scales it to logical pixels. */
+function checker(ctx: CanvasRenderingContext2D, a: string, b: string): CanvasPattern | string {
+  const key = a + b;
+  let p = patterns.get(key);
+  if (!p) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 2;
+    const t = tile.getContext('2d');
+    if (!t) return a;
+    t.fillStyle = a;
+    t.fillRect(0, 0, 2, 2);
+    t.fillStyle = b;
+    t.fillRect(1, 0, 1, 1);
+    t.fillRect(0, 1, 1, 1);
+    p = ctx.createPattern(tile, 'repeat') ?? undefined;
+    if (!p) return a;
+    patterns.set(key, p);
+  }
+  ctx.imageSmoothingEnabled = false;
+  return p;
 }

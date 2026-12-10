@@ -1,6 +1,7 @@
 // The pilot roster: eight slots kept in the browser's local storage, versioned so later
 // releases can read older saves.
 
+import type { Medal } from '../sim/career';
 import type { EnemyLine } from '../sim/mission';
 import type { Style } from '../sim/scoring';
 
@@ -17,7 +18,16 @@ export interface Pilot {
   kills: number;
   best: number;
   reprimands: number;
+  medals: Partial<Record<Medal, number>>;
   status: 'active' | 'kia' | 'mia';
+}
+
+/** One of the best single missions ever flown on this computer. */
+export interface TopMission {
+  rank: number;
+  name: string;
+  points: number;
+  medals: string;
 }
 
 export interface Roster {
@@ -27,6 +37,8 @@ export interface Roster {
   last: number;
   style: Style;
   line: EnemyLine;
+  /** The two best missions, best first. */
+  top: TopMission[];
 }
 
 /** The bits of Storage we use, so tests can pass a plain object. */
@@ -36,11 +48,24 @@ export interface KeyValue {
 }
 
 export function emptyRoster(): Roster {
-  return { version: 1, slots: Array.from({ length: SLOTS }, () => null), last: 0, style: 'regular', line: 3 };
+  return { version: 1, slots: Array.from({ length: SLOTS }, () => null), last: 0, style: 'regular', line: 3, top: defaultTop() };
+}
+
+/** Invented names to beat on a fresh install. */
+export function defaultTop(): TopMission[] {
+  return [
+    { rank: 7, name: '"DUSTOFF" MARSH', points: 3600, medals: 'DSC SS BSV ACM NDS' },
+    { rank: 6, name: '"BUZZ" OKAFOR', points: 2100, medals: 'SS BSV ACM NDS' },
+  ];
+}
+
+/** Put a mission on the board if it beats one of the two. */
+export function recordTop(r: Roster, entry: TopMission) {
+  r.top = [...r.top, entry].sort((a, b) => b.points - a.points).slice(0, 2);
 }
 
 export function newPilot(name: string): Pilot {
-  return { name: name.toUpperCase().slice(0, NAME_LENGTH), rank: 0, score: 0, missions: 0, kills: 0, best: 0, reprimands: 0, status: 'active' };
+  return { name: name.toUpperCase().slice(0, NAME_LENGTH), rank: 0, score: 0, missions: 0, kills: 0, best: 0, reprimands: 0, medals: {}, status: 'active' };
 }
 
 export function loadRoster(store: KeyValue): Roster {
@@ -49,8 +74,12 @@ export function loadRoster(store: KeyValue): Roster {
     if (!raw) return emptyRoster();
     const r = JSON.parse(raw) as Roster;
     if (r.version !== 1 || !Array.isArray(r.slots)) return emptyRoster();
-    const slots = Array.from({ length: SLOTS }, (_, i) => r.slots[i] ?? null);
-    return { ...emptyRoster(), ...r, slots };
+    // pilots saved before decorations existed get an empty medal case
+    const slots = Array.from({ length: SLOTS }, (_, i) => {
+      const p = r.slots[i];
+      return p ? { ...p, medals: p.medals ?? {} } : null;
+    });
+    return { ...emptyRoster(), ...r, slots, top: Array.isArray(r.top) ? r.top : defaultTop() };
   } catch {
     return emptyRoster();
   }

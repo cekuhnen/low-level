@@ -1,4 +1,4 @@
-// Two bitmap fonts drawn as filled squares, so text stays crisp at any scale
+// Bitmap fonts drawn as filled squares, so text stays crisp at any scale
 // and turns into real pixels in retro mode. Glyphs are rows, top to bottom,
 // with the leftmost pixel in the highest bit.
 
@@ -23,7 +23,7 @@ const BIG: Record<string, number[]> = {
   '(': [2, 4, 8, 8, 8, 4, 2], ')': [8, 4, 2, 2, 2, 4, 8], '!': [4, 4, 4, 4, 4, 0, 4],
   '?': [14, 17, 1, 2, 4, 0, 4], '=': [0, 0, 31, 0, 31, 0, 0], '<': [2, 4, 8, 16, 8, 4, 2],
   '>': [8, 4, 2, 1, 2, 4, 8], '*': [0, 4, 21, 14, 21, 4, 0], '#': [10, 10, 31, 10, 31, 10, 10],
-  '"': [10, 10, 0, 0, 0, 0, 0],
+  '"': [10, 10, 0, 0, 0, 0, 0], '&': [12, 18, 20, 8, 21, 18, 13],
 };
 
 // 3 x 5
@@ -35,19 +35,87 @@ const SMALL: Record<string, number[]> = {
   K: [5, 5, 6, 5, 5], L: [4, 4, 4, 4, 7], M: [5, 7, 7, 5, 5], N: [6, 5, 5, 5, 5], O: [7, 5, 5, 5, 7],
   P: [7, 5, 7, 4, 4], Q: [7, 5, 5, 7, 1], R: [6, 5, 6, 5, 5], S: [7, 4, 7, 1, 7], T: [7, 2, 2, 2, 2],
   U: [5, 5, 5, 5, 7], V: [5, 5, 5, 5, 2], W: [5, 5, 7, 7, 5], X: [5, 5, 2, 5, 5], Y: [5, 5, 2, 2, 2],
-  Z: [7, 1, 2, 4, 7], ' ': [0, 0, 0, 0, 0], '-': [0, 0, 7, 0, 0], '.': [0, 0, 0, 0, 2], '+': [0, 2, 7, 2, 0],
+  Z: [7, 1, 2, 4, 7], ' ': [0, 0, 0, 0, 0], '-': [0, 0, 7, 0, 0], '.': [0, 0, 0, 0, 2], ',': [0, 0, 0, 2, 4], '+': [0, 2, 7, 2, 0],
   ':': [0, 2, 0, 2, 0], '/': [1, 1, 2, 4, 4], '%': [5, 1, 2, 4, 5], "'": [2, 2, 0, 0, 0], '"': [5, 5, 0, 0, 0],
 };
 
-export type FontName = 'big' | 'small';
-
-export const FONTS: Record<FontName, { glyphs: Record<string, number[]>; w: number; h: number; adv: number }> = {
-  big: { glyphs: BIG, w: 5, h: 7, adv: 6 },
-  small: { glyphs: SMALL, w: 3, h: 5, adv: 4 },
+// lower case, 5 wide, 9 rows: rows 2-6 are the x-height, 7-8 the descenders
+const LOWER: Record<string, number[]> = {
+  a: [0, 0, 14, 1, 15, 17, 15, 0, 0], b: [16, 16, 22, 25, 17, 17, 30, 0, 0], c: [0, 0, 14, 16, 16, 17, 14, 0, 0],
+  d: [1, 1, 13, 19, 17, 17, 15, 0, 0], e: [0, 0, 14, 17, 31, 16, 14, 0, 0], f: [6, 9, 8, 28, 8, 8, 8, 0, 0],
+  g: [0, 0, 15, 17, 17, 15, 1, 17, 14], h: [16, 16, 22, 25, 17, 17, 17, 0, 0], i: [4, 0, 12, 4, 4, 4, 14, 0, 0],
+  j: [2, 0, 6, 2, 2, 2, 2, 18, 12], k: [16, 16, 18, 20, 24, 20, 18, 0, 0], l: [12, 4, 4, 4, 4, 4, 14, 0, 0],
+  n: [0, 0, 22, 25, 17, 17, 17, 0, 0], o: [0, 0, 14, 17, 17, 17, 14, 0, 0], p: [0, 0, 30, 17, 17, 30, 16, 16, 16],
+  q: [0, 0, 15, 17, 17, 15, 1, 1, 1], r: [0, 0, 22, 25, 16, 16, 16, 0, 0], s: [0, 0, 15, 16, 14, 1, 30, 0, 0],
+  t: [8, 8, 28, 8, 8, 9, 6, 0, 0], u: [0, 0, 17, 17, 17, 19, 13, 0, 0], v: [0, 0, 17, 17, 17, 10, 4, 0, 0],
+  x: [0, 0, 17, 10, 4, 10, 17, 0, 0], y: [0, 0, 17, 17, 17, 15, 1, 17, 14], z: [0, 0, 31, 2, 4, 8, 31, 0, 0],
 };
 
+// Heavy glyphs that would fill in when thickened, drawn 7 wide by hand.
+const HEAVY: Record<string, number[]> = {
+  M: [99, 119, 127, 107, 99, 99, 99, 0, 0], W: [99, 99, 99, 107, 127, 119, 99, 0, 0],
+  m: [0, 0, 126, 107, 107, 107, 107, 0, 0], w: [0, 0, 99, 99, 107, 127, 54, 0, 0],
+  '#': [20, 20, 62, 20, 62, 20, 20, 0, 0], '%': [49, 51, 6, 12, 24, 51, 35, 0, 0],
+};
+
+export type FontName = 'big' | 'small' | 'bold' | 'body';
+
+interface Glyph {
+  w: number;
+  rows: number[];
+}
+
+interface Font {
+  glyphs: Record<string, Glyph>;
+  h: number;
+  /** Space after each glyph. */
+  gap: number;
+  /** Upper case only: lower-case input is drawn in capitals. */
+  caps: boolean;
+}
+
+function plain(src: Record<string, number[]>, w: number): Record<string, Glyph> {
+  const out: Record<string, Glyph> = {};
+  for (const [k, rows] of Object.entries(src)) out[k] = { w, rows };
+  return out;
+}
+
+/** Thicken every vertical stroke to two pixels: each row ORed with itself shifted right. */
+function thicken(src: Record<string, number[]>, w: number, rows: number): Record<string, Glyph> {
+  const out: Record<string, Glyph> = {};
+  for (const [k, g] of Object.entries(src)) {
+    const r = Array.from({ length: rows }, (_, i) => g[i] ?? 0);
+    out[k] = { w: w + 1, rows: r.map((b) => (b << 1) | b) };
+  }
+  return out;
+}
+
+const heavy = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, { w: 7, rows: HEAVY[k] }]));
+
+export const FONTS: Record<FontName, Font> = {
+  big: { glyphs: plain(BIG, 5), h: 7, gap: 1, caps: true },
+  small: { glyphs: plain(SMALL, 3), h: 5, gap: 1, caps: true },
+  // headings and buttons: 6 x 7 capitals with two-pixel strokes
+  bold: { glyphs: { ...thicken(BIG, 5, 7), ...heavy(['M', 'W', '#', '%']) }, h: 7, gap: 1, caps: true },
+  // orders and debrief text: mixed case, two-pixel strokes, descenders below the line
+  body: { glyphs: { ...thicken(BIG, 5, 9), ...thicken(LOWER, 5, 9), ...heavy(Object.keys(HEAVY)) }, h: 9, gap: 1, caps: false },
+};
+
+function glyphOf(f: Font, ch: string): Glyph {
+  return f.glyphs[ch] ?? f.glyphs[ch.toUpperCase()] ?? f.glyphs['?'] ?? f.glyphs[' '];
+}
+
 export function textWidth(s: string, font: FontName = 'big'): number {
-  return s.length * FONTS[font].adv - 1;
+  const f = FONTS[font];
+  const str = f.caps ? s.toUpperCase() : s;
+  let w = 0;
+  for (const ch of str) w += glyphOf(f, ch).w + f.gap;
+  return Math.max(0, w - f.gap);
+}
+
+/** Line height that leaves a pixel or two between lines. */
+export function lineHeight(font: FontName): number {
+  return font === 'body' ? 10 : font === 'small' ? 7 : 9;
 }
 
 export function drawText(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, font: FontName = 'big') {
@@ -55,24 +123,97 @@ export function drawText(ctx: CanvasRenderingContext2D, s: string, x: number, y:
   ctx.fillStyle = color;
   let cx = Math.round(x);
   const cy = Math.round(y);
-  for (const ch of s.toUpperCase()) {
-    const g = f.glyphs[ch] ?? f.glyphs['?'] ?? f.glyphs[' '];
-    for (let row = 0; row < f.h; row++) {
-      const bits = g[row];
+  for (const ch of f.caps ? s.toUpperCase() : s) {
+    const g = glyphOf(f, ch);
+    for (let row = 0; row < g.rows.length; row++) {
+      const bits = g.rows[row];
       if (!bits) continue;
       // merge horizontal runs into one rectangle
       let col = 0;
-      while (col < f.w) {
-        if (bits & (1 << (f.w - 1 - col))) {
+      while (col < g.w) {
+        if (bits & (1 << (g.w - 1 - col))) {
           let run = 1;
-          while (col + run < f.w && bits & (1 << (f.w - 1 - col - run))) run++;
+          while (col + run < g.w && bits & (1 << (g.w - 1 - col - run))) run++;
           ctx.fillRect(cx + col, cy + row, run, 1);
           col += run;
         } else col++;
       }
     }
-    cx += f.adv;
+    cx += g.w + f.gap;
   }
+}
+
+export interface Span {
+  text: string;
+  color: string;
+}
+
+/** Parse "Carry {red:SA-7 missiles} for protection" into coloured spans.
+ * The name before the colon is looked up in `colors`, or used as a CSS colour. */
+export function parseRich(s: string, base: string, colors: Record<string, string>): Span[] {
+  const out: Span[] = [];
+  const re = /\{([^:{}]+):([^{}]*)\}/g;
+  let at = 0;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    if (m.index > at) out.push({ text: s.slice(at, m.index), color: base });
+    out.push({ text: m[2], color: colors[m[1]] ?? m[1] });
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push({ text: s.slice(at), color: base });
+  return out;
+}
+
+/** Word-wrap coloured spans to `width` logical pixels. Each line is a list of spans.
+ * Words are split at spaces only, so "{blue:06-07}." keeps its full stop attached. */
+export function wrapRich(spans: Span[], width: number, font: FontName): Span[][] {
+  // words as lists of spans, and line breaks
+  const words: (Span[] | 'br')[] = [];
+  let word: Span[] = [];
+  const endWord = () => {
+    if (word.length) words.push(word);
+    word = [];
+  };
+  for (const sp of spans) {
+    for (const part of sp.text.split(/(\n| )/)) {
+      if (part === '\n') {
+        endWord();
+        words.push('br');
+      } else if (part === ' ') endWord();
+      else if (part) {
+        const last = word[word.length - 1];
+        if (last && last.color === sp.color) last.text += part;
+        else word.push({ text: part, color: sp.color });
+      }
+    }
+  }
+  endWord();
+
+  const space = textWidth(' ', font) + FONTS[font].gap;
+  const wordWidth = (w: Span[]) => textWidth(w.map((s) => s.text).join(''), font);
+  const lines: Span[][] = [[]];
+  let lineW = 0;
+  for (const w of words) {
+    if (w === 'br') {
+      lines.push([]);
+      lineW = 0;
+      continue;
+    }
+    const ww = wordWidth(w);
+    let line = lines[lines.length - 1];
+    if (lineW > 0 && lineW + space + ww > width) {
+      line = [];
+      lines.push(line);
+      lineW = 0;
+    }
+    w.forEach((sp, i) => {
+      const text = i === 0 && lineW > 0 ? ' ' + sp.text : sp.text;
+      const last = line[line.length - 1];
+      if (last && last.color === sp.color) last.text += text;
+      else line.push({ text, color: sp.color });
+    });
+    lineW += (lineW > 0 ? space : 0) + ww;
+  }
+  return lines;
 }
 
 /** Break text into lines that fit `width` characters. */

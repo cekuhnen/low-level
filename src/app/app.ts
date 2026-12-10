@@ -1,7 +1,8 @@
 // The application: owns the display, keyboard, sound, settings and pilot roster, runs the
 // frame loop and moves between screens. A mission runs
-//   title -> roster -> assignment -> briefing -> arming -> transit -> flight -> debrief
-// and the debrief returns to the assignment screen for the next mission.
+//   title -> roster -> assignment -> briefing -> checklist -> arming -> transit -> flight
+//   -> debrief -> [medal ceremony] -> service record -> what next
+// and "what next" leads back to a new mission, the assignment pages or the roster.
 
 import { Display } from './display';
 import { Input } from './input';
@@ -13,7 +14,10 @@ import type { Mission } from '../sim/mission';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
-import { ArmingScreen, BriefingScreen, DebriefScreen, RosterScreen, SummaryScreen, TitleScreen, TransitScreen } from './menus';
+import { DebriefScreen, SummaryScreen } from './careerScreens';
+import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
+import { createCombat } from '../sim/combat';
+import { generateMission } from '../sim/mission';
 import { loadSettings, type Settings } from './settings';
 
 /** One sector for now; missions vary the enemy, not the ground. */
@@ -82,6 +86,7 @@ export class App {
   }
 
   go(s: Screen) {
+    this.ctx.display.overlay.style.cursor = '';
     this.screen = s;
   }
 
@@ -96,6 +101,16 @@ export class App {
   }
   briefing() {
     this.go(new BriefingScreen(this));
+  }
+  /** Orders for a fresh mission, then the briefing. */
+  newMission() {
+    const seed = Math.floor(Math.random() * 1e6);
+    const groups = createCombat(this.ctx.world, seed).groups;
+    this.mission = generateMission(seed, this.ctx.world, groups, this.roster.line);
+    this.briefing();
+  }
+  checklist() {
+    this.go(new ChecklistScreen(this));
   }
   arming() {
     this.go(new ArmingScreen(this));
