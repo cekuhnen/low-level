@@ -5,7 +5,7 @@
 import { PAL } from '../render/palette';
 import { CELL, HALF, SECTOR, gridRef, type World } from '../sim/terrain';
 import { Gfx, H, W } from './gfx';
-import { drawBaseLabels, drawCross, drawHeliMarker, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
+import { drawBaseLabels, drawCross, drawHeliSprite, drawTerrainMap, drawTroops, drawTroopSymbol, toScreen, TROOP_GOLD, type MapTroop, type MapView, type TroopSymbol } from './mapdraw';
 
 /** One cell is 18 by 15 logical pixels, which is square on the 4:3 screen. */
 const CELL_W = 18;
@@ -121,8 +121,8 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   }
   if (p.heli && blink) {
     const [hx, hy] = toScreen(v, p.heli.x, p.heli.z);
-    drawHeliMarker(g, hx + 0.6, hy + 0.6, p.heli.heading, PAL.black, 3);
-    drawHeliMarker(g, hx, hy, p.heli.heading, PAL.yellow, 3);
+    drawHeliSprite(g, hx + 0.7, hy + 0.7, p.heli.heading, PAL.black, 10, p.clock);
+    drawHeliSprite(g, hx, hy, p.heli.heading, PAL.yellow, 10, p.clock);
   }
   drawPanel(g, p);
 }

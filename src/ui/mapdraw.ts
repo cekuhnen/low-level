@@ -168,13 +168,8 @@ export function drawBaseLabels(g: Gfx, world: World, v: MapView) {
   }
 }
 
-export function drawHeliMarker(g: Gfx, x: number, y: number, heading: number, color: string, size = 3) {
-  const p = (deg: number, r: number) => g.polar(x, y, r, (heading * 180) / Math.PI + deg);
-  g.poly([p(0, size + 1), p(140, size), p(220, size)], color);
-}
-
 /**
- * A top-down helicopter for the cockpit map: fuselage, stub wings, tail boom and a four-blade
+ * A top-down helicopter for the maps: fuselage, stub wings, tail boom and a four-blade
  * rotor that turns with the clock. `len` is nose-to-tail-rotor in logical pixels, so the
  * caller can grow it as the map zooms in.
  */
