@@ -2,7 +2,7 @@
 // on each wing station, and small weapon icons. Drawn in "square" units (equal on screen
 // across and down) and squashed into logical pixels, which are 1.2x taller than wide.
 
-import type { Pod } from '../../sim/loadout';
+import { MAX_FUEL, MAX_ROUNDS, type Pod } from '../../sim/loadout';
 import { PIXEL_ASPECT, type Gfx } from '../gfx';
 import type { Box } from '../widgets';
 
@@ -23,6 +23,11 @@ const C = {
   podHi: '#8a9a7a',
   winder: '#dcdcd4',
   pick: '#f8e030',
+  belly: '#7a7a84',
+  bay: '#24242a',
+  tank: '#f08c94',
+  tankHi: '#ffc4c8',
+  tire: '#1c1c20',
 };
 
 /** Station x positions (square units from the centre line) and the wing's centre y. */
@@ -92,6 +97,24 @@ function store(g: Gfx, v: AirframeView, x: number, p: Pod | 'winder') {
   rect(g, v, x - w / 2, y0 + len * 0.55, w, 1, C.line);
 }
 
+/** Hang the stores on the wings; returns the click box of each station pair (both sides). */
+function stores(g: Gfx, v: AirframeView, load: AirframeLoad | null, pick: Station | null, clock: number): Record<Station, Box[]> {
+  const boxes: Record<Station, Box[]> = { inner: [], outer: [], tips: [] };
+  for (const side of [-1, 1]) {
+    for (const st of ['inner', 'outer', 'tips'] as Station[]) {
+      const x = side * STATION_X[st];
+      if (load) store(g, v, x, st === 'tips' ? (load.sidewinders ? 'winder' : 'empty') : load[st]);
+      const half = st === 'tips' ? 3.5 : 6.5;
+      const [bx, by] = P(v, x - half, WING_Y - 17);
+      const [ex, ey] = P(v, x + half, WING_Y + 17);
+      const b = { x: Math.floor(bx), y: Math.floor(by), w: Math.ceil(ex - bx), h: Math.ceil(ey - by) };
+      boxes[st].push(b);
+      if (pick === st && Math.floor(clock * 3) % 3 !== 0) g.frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, C.pick);
+    }
+  }
+  return boxes;
+}
+
 export interface AirframeLoad {
   inner: Pod;
   outer: Pod;
@@ -123,22 +146,15 @@ export function drawAirframeTop(g: Gfx, v: AirframeView, load: AirframeLoad | nu
   g.circle(nx, ny, 5 * v.s, C.bodyLo, C.line, 0.6);
   g.circle(nx - 1.5 * v.s, ny - 1 * v.s, 1.4 * v.s, C.glassHi);
 
-  // stores on the wings
-  const boxes: Record<Station, Box[]> = { inner: [], outer: [], tips: [] };
-  for (const side of [-1, 1]) {
-    for (const st of ['inner', 'outer', 'tips'] as Station[]) {
-      const x = side * STATION_X[st];
-      if (load) store(g, v, x, st === 'tips' ? (load.sidewinders ? 'winder' : 'empty') : load[st]);
-      const half = st === 'tips' ? 3.5 : 6.5;
-      const [bx, by] = P(v, x - half, WING_Y - 17);
-      const [ex, ey] = P(v, x + half, WING_Y + 17);
-      const b = { x: Math.floor(bx), y: Math.floor(by), w: Math.ceil(ex - bx), h: Math.ceil(ey - by) };
-      boxes[st].push(b);
-      if (pick === st && Math.floor(clock * 3) % 3 !== 0) g.frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, C.pick);
-    }
-  }
+  const boxes = stores(g, v, load, pick, clock);
 
   // main rotor last, see-through, crossing the whole drawing
+  rotor(g, v, true);
+  return boxes;
+}
+
+/** The four blades, see-through; with a hub only when it faces us (seen from above). */
+function rotor(g: Gfx, v: AirframeView, hub: boolean) {
   const [hx, hy] = P(v, 0, 76);
   for (const deg of [45, 135, 225, 315]) {
     const a = (deg * Math.PI) / 180;
@@ -150,9 +166,71 @@ export function drawAirframeTop(g: Gfx, v: AirframeView, load: AirframeLoad | nu
     g.poly(pts, C.blade);
     g.polyline([...pts, pts[0]], C.bladeEdge, 0.5);
   }
+  if (!hub) return;
   g.circle(hx, hy, 4.5 * v.s, C.bodyLo, C.line, 0.6);
   g.circle(hx, hy, 1.8 * v.s, C.bodyHi);
-  return boxes;
+}
+
+/** A bay in the belly showing how full it is: pink from the aft end up, 0..1. */
+function tank(g: Gfx, v: AirframeView, x: number, y: number, w: number, h: number, full: number) {
+  rect(g, v, x, y, w, h, C.bay, C.line);
+  const k = Math.max(0, Math.min(1, full));
+  if (k <= 0) return;
+  const fh = (h - 1) * k;
+  rect(g, v, x + 0.5, y + h - 0.5 - fh, w - 1, fh, C.tank);
+  rect(g, v, x + 0.5, y + h - 0.5 - fh, w - 1, Math.min(1, fh), C.tankHi);
+}
+
+export interface ArmingLoad extends AirframeLoad {
+  rounds: number;
+  fuel: number;
+}
+
+/**
+ * Draw the helicopter from below, as the armourer sees it: the gun under the nose, the wheels,
+ * and the ammo bay and two fuel cells cut away to show how full they are. The view is mirrored
+ * against the top one, so the tail rotor sits on the left. Returns station click boxes.
+ */
+export function drawAirframeUnder(g: Gfx, v: AirframeView, load: ArmingLoad, pick: Station | null, clock = 0): Record<Station, Box[]> {
+  // the rotor is above the aircraft, so behind everything from here
+  rotor(g, v, false);
+  // tail
+  rect(g, v, -17, 186, 34, 8, C.belly, C.line); // stabiliser
+  shape(g, v, [[-4, 128], [4, 128], [2.6, 204], [-2.6, 204]], C.belly, C.line); // boom
+  rect(g, v, -1.2, 176, 2.4, 32, C.bodyLo); // fin, edge on
+  rect(g, v, -4.2, 178, 1.2, 28, C.bodyHi); // tail rotor, edge on, on this side from below
+  // tail wheel
+  rect(g, v, -0.6, 168, 1.2, 6, C.line);
+  rect(g, v, -1.4, 172, 2.8, 5, C.tire, C.line);
+  // engines
+  pair(g, v, [[10, 70], [19, 73], [21, 112], [17, 124], [11, 122]], C.belly, C.line);
+  pair(g, v, [[14, 118], [19, 118], [17, 124], [12, 123]], '#2a2a30');
+  // stub wings
+  pair(g, v, [[10, 84], [46, 86], [46, 95], [10, 98]], C.body, C.line);
+  // main gear: struts out from the sponsons, wheels
+  pair(g, v, [[9, 74], [15, 75], [15, 77], [9, 77]], C.bodyLo, C.line);
+  pair(g, v, [[13, 68], [17, 68], [17, 82], [13, 82]], C.tire, C.line);
+  // fuselage belly with the side sponsons
+  shape(g, v, [[-6, 12], [6, 12], [9, 26], [12, 44], [12, 110], [11, 118], [7, 132], [-7, 132], [-11, 118], [-12, 110], [-12, 44], [-9, 26]], C.belly, C.line);
+  pair(g, v, [[9, 46], [11, 46], [11, 108], [9, 108]], C.bodyLo);
+  // ammo magazine and the two fuel cells
+  tank(g, v, -5, 32, 10, 15, load.rounds / MAX_ROUNDS);
+  const fuel = load.fuel / MAX_FUEL;
+  tank(g, v, -6, 52, 12, 26, fuel);
+  tank(g, v, -6, 100, 12, 24, fuel);
+  // the ammo chute from magazine to gun
+  rect(g, v, -1, 26, 2, 6, C.bodyLo, C.line);
+  // nose sight turret, then the chin gun under it, nearer to us
+  const [nx, ny] = P(v, 0, 9);
+  g.circle(nx, ny, 5 * v.s, C.bodyLo, C.line, 0.6);
+  g.circle(nx + 1.5 * v.s, ny - 1 * v.s, 1.4 * v.s, C.glassHi);
+  rect(g, v, -0.9, 6, 1.8, 20, C.line);
+  rect(g, v, -0.4, 6.5, 0.8, 18, C.bodyHi);
+  rect(g, v, -1.4, 4, 2.8, 3, C.bodyLo, C.line); // muzzle
+  const [gx, gy] = P(v, 0, 25);
+  g.circle(gx, gy, 3.6 * v.s, C.body, C.line, 0.6);
+
+  return stores(g, v, load, pick, clock);
 }
 
 export type WeaponIcon = 'hellfire' | 'rockets7' | 'rockets19' | 'sidewinder';

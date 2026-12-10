@@ -12,7 +12,7 @@ import {
 import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
 import { THREATS, UNIT_TYPES, type UnitKind } from '../sim/units';
-import { drawAirframeTop, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
+import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
 import { textWidth } from '../ui/font';
@@ -437,7 +437,7 @@ export class ArmingScreen extends Menu {
     // --- the airframe, stations clickable
     inset(g, 5, 5, 104, 174);
     g.clip(5, 5, 104, 174, () => {
-      const boxes = drawAirframeTop(g, { cx: 57, top: 9, s: 0.86 }, l, this.station, this.clock);
+      const boxes = drawAirframeUnder(g, { cx: 57, top: 9, s: 0.86 }, l, this.station, this.clock);
       for (const st of ['outer', 'inner', 'tips'] as Station[]) {
         for (const b of boxes[st]) area(this.hits, b, () => this.setRow(ARM_ROWS.indexOf(st)));
       }
