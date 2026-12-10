@@ -4,7 +4,7 @@ import { createFlyingHeli, createHeli, noControls, stepHeli, airspeedKt, type En
 import { generateWorld, makeHill, type World } from './terrain';
 
 const DT = 1 / 60;
-const flat: World = { seed: 0, hills: [], roads: [], rivers: [], fields: [], buildings: [], bases: [], home: { name: '', x: 0, z: 0, w: 0, l: 0, friendly: true, forward: false }, grid: new Map(), scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
+const flat: World = { seed: 0, hills: [], roads: [], rivers: [], fields: [], buildings: [], bases: [], home: { name: '', x: 0, z: 0, w: 0, l: 0, friendly: true, forward: false }, grid: new Map(), scenery: { tufts: [], parcels: [], rows: [] } };
 const env = (world = flat): Env => ({ world, windX: 0, windZ: 0, tempF: 76, turbulence: false });
 const REAL: FlightSettings = { realisticFlight: true, realisticLanding: true, pedalMode: 'tap' };
 

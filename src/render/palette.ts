@@ -24,8 +24,6 @@ export const PAL = {
   furrowLight: '#b8d070',
   wallWhite: '#e8e4d8',
   roofRed: '#b04030',
-  pylon: '#585c68',
-  wire: '#282830',
   // cockpit
   frame: '#2a2a34',
   frameHi: '#5a5a68',

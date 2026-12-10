@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { PAL } from './palette';
-import { PYLON_HEIGHT, type Patch, type Pylon } from '../sim/scenery';
+import type { Patch } from '../sim/scenery';
 import type { Building, World } from '../sim/terrain';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -109,44 +109,10 @@ function addSettlements(scene: THREE.Scene, buildings: Building[]) {
   instances(scene, spire, PAL.roofRed, spires);
 }
 
-/** Lattice pylons drawn as solid posts with a cross arm, and three sagging wires. */
-function addPowerLines(scene: THREE.Scene, lines: Pylon[][]) {
-  const mast = new THREE.CylinderGeometry(0.5, 2.2, PYLON_HEIGHT, 4, 1, true);
-  mast.translate(0, PYLON_HEIGHT / 2, 0);
-  const arm = new THREE.BoxGeometry(14, 0.8, 0.8);
-
-  const all = lines.flat();
-  // the pylon faces along the line, so its local x runs across it
-  const place = (p: Pylon, y: number): Placement => ({ x: p.x, y, z: p.z, turn: -p.dir, sx: 1, sy: 1, sz: 1 });
-  instances(scene, mast, PAL.pylon, all.map((p) => place(p, p.y)));
-  instances(scene, arm, PAL.pylon, all.map((p) => place(p, p.y + PYLON_HEIGHT - 2)));
-
-  const pos: number[] = [];
-  const STEPS = 6;
-  for (const line of lines) {
-    for (let i = 0; i < line.length - 1; i++) {
-      const a = line[i], b = line[i + 1];
-      for (const off of [-6.5, 0, 6.5]) {
-        const point = (t: number) => {
-          const ox = Math.cos(a.dir) * off, oz = Math.sin(a.dir) * off;
-          const top = off === 0 ? PYLON_HEIGHT : PYLON_HEIGHT - 2;
-          const sag = off === 0 ? 2.5 : 3.5;
-          return [a.x + (b.x - a.x) * t + ox, a.y + (b.y - a.y) * t + top - sag * 4 * t * (1 - t), a.z + (b.z - a.z) * t + oz];
-        };
-        for (let s = 0; s < STEPS; s++) pos.push(...point(s / STEPS), ...point((s + 1) / STEPS));
-      }
-    }
-  }
-  const wires = new THREE.LineSegments(geometry(pos), new THREE.LineBasicMaterial({ color: PAL.wire }));
-  wires.frustumCulled = false;
-  scene.add(wires);
-}
-
 export function addSceneryMeshes(scene: THREE.Scene, world: World) {
   const s = world.scenery;
   addPatches(scene, s.tufts, [PAL.grassDark, PAL.grassLight], -95);
   addPatches(scene, s.parcels, [PAL.wheat, PAL.ploughed, PAL.rape, PAL.fieldA, PAL.fieldB], -88);
   addPatches(scene, s.rows, [PAL.furrowDark, PAL.furrowLight], -86);
   addSettlements(scene, world.buildings);
-  addPowerLines(scene, s.lines);
 }

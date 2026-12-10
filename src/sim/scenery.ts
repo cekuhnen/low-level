@@ -1,9 +1,9 @@
 // Countryside detail that makes speed and direction readable from the cockpit:
-// ground patches, farmland, villages and towns, and power lines.
+// ground patches, farmland, villages and towns.
 // It has its own random stream, so hills, roads and bases stay where they were.
 //
-// Houses are real buildings (solid, on the map). Patches and power lines are
-// for the eye only: nothing collides with them.
+// Houses are real buildings (solid, on the map). Patches are for the eye only:
+// nothing collides with them.
 
 import { rng } from './math';
 import { HALF, SECTOR, terrainHeight, type Building, type Strip, type World, type XZ } from './terrain';
@@ -14,14 +14,6 @@ export interface Patch {
   colour: number;
 }
 
-export interface Pylon {
-  x: number;
-  y: number;
-  z: number;
-  /** Direction of the line here; the cross arm sits at right angles to it. */
-  dir: number;
-}
-
 export interface Scenery {
   /** Slightly lighter or darker grass, all over: 0..1. */
   tufts: Patch[];
@@ -29,11 +21,7 @@ export interface Scenery {
   parcels: Patch[];
   /** Crop rows drawn on some parcels: 0..1. */
   rows: Patch[];
-  /** Each power line is a run of pylons. */
-  lines: Pylon[][];
 }
-
-export const PYLON_HEIGHT = 26;
 
 const VILLAGES = 12;
 const TOWNS = 3;
@@ -68,7 +56,7 @@ export function addScenery(world: World): Scenery {
   const rand = rng(world.seed * 53 + 11);
   const anywhere = () => (rand() - 0.5) * (SECTOR - 600);
   const strips = [...world.roads, ...world.rivers];
-  const scenery: Scenery = { tufts: [], parcels: [], rows: [], lines: [] };
+  const scenery: Scenery = { tufts: [], parcels: [], rows: [] };
 
   // ---- villages and towns, mostly along the roads
   const roadPoints = world.roads
@@ -170,29 +158,6 @@ export function addScenery(world: World): Scenery {
     }
   }
   for (let i = 0; i < FARMS; i++) farmAt(anywhere(), anywhere());
-
-  // ---- power lines: long, nearly straight runs of pylons across the sector
-  const SPAN = 220;
-  const run = (x: number, z: number, dir: number) => {
-    let line: Pylon[] = [];
-    const flush = () => {
-      if (line.length > 1) scenery.lines.push(line);
-      line = [];
-    };
-    for (let i = 0; i < 90; i++) {
-      if (Math.abs(x) <= HALF && Math.abs(z) <= HALF) {
-        // the line breaks off around the bases, which stay clear to fly into
-        if (nearBase(world, x, z, 500)) flush();
-        else line.push({ x, y: terrainHeight(world, x, z), z, dir });
-      }
-      x += Math.sin(dir) * SPAN;
-      z -= Math.cos(dir) * SPAN;
-    }
-    flush();
-  };
-  run(-HALF, anywhere() * 0.6, Math.PI / 2 + (rand() - 0.5) * 0.5);
-  run(-HALF, anywhere() * 0.6, Math.PI / 2 + (rand() - 0.5) * 0.5);
-  run(anywhere() * 0.6, HALF, (rand() - 0.5) * 0.5);
 
   return scenery;
 }

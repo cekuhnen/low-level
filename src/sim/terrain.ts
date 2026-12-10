@@ -363,7 +363,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
 
   // Scattered farm buildings in small clusters, kept off the hills.
-  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, scenery: { tufts: [], parcels: [], rows: [], lines: [] } };
+  const world: World = { seed, hills, roads, rivers, fields, buildings, bases, home, grid, heights, scenery: { tufts: [], parcels: [], rows: [] } };
   for (let c = 0; c < 14; c++) {
     const cx = (rand() - 0.5) * (SECTOR - 1200);
     const cz = (rand() - 0.5) * (SECTOR - 1200);
