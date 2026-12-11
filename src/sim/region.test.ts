@@ -4,7 +4,7 @@ import { createCombat } from './combat';
 import { generateMission } from './mission';
 import { REGION, REGIONS, setRegion } from './region';
 import { nearStrip } from './scenery';
-import { forestAt, generateWorld, groundAt, IRRIGATED, terrainHeight } from './terrain';
+import { CAMP_CLEARING, forestAt, generateWorld, groundAt, IRRIGATED, terrainHeight } from './terrain';
 import { inForest } from './heightfield';
 import { threatOf, THREATS, unitName } from './units';
 
@@ -215,6 +215,62 @@ describe('enemy names and equipment by region', () => {
     for (const id of Object.keys(REGIONS) as (keyof typeof REGIONS)[]) {
       setRegion(id);
       for (const th of REGION.themes) for (const k of th.kinds) expect(unitName(k).length).toBeGreaterThan(2);
+    }
+  });
+});
+
+describe('camps and trails in the woods', () => {
+  afterAll(() => setRegion('europe'));
+
+  for (const [id, seed] of [['seasia', 1966], ['camerica', 1983]] as const) {
+    for (const terrain of ['rugged', 'classic'] as const) {
+      it(`${id} ${terrain}: camps deep in the woods, each with a trail to a road`, () => {
+        setRegion(id);
+        const w = generateWorld(seed, terrain);
+        const camps = w.camps!;
+        expect(camps.length).toBeGreaterThanOrEqual(10);
+        expect(w.trails!.length).toBe(camps.length);
+        for (const c of camps) {
+          // a clearing in the middle, mostly trees round it
+          expect(forestAt(w, c.x, c.z)).toBe(false);
+          let trees = 0;
+          for (let i = 0; i < 16; i++) {
+            const a = (i / 16) * Math.PI * 2;
+            if (forestAt(w, c.x + Math.sin(a) * 300, c.z - Math.cos(a) * 300)) trees++;
+          }
+          expect(trees).toBeGreaterThanOrEqual(8);
+          // huts round its edge
+          expect(w.buildings.filter((b) => !b.friendly && Math.hypot(b.x - c.x, b.z - c.z) < CAMP_CLEARING).length).toBeGreaterThanOrEqual(3);
+        }
+        for (const t of w.trails!) {
+          const [ex, ez] = t.pts[t.pts.length - 1];
+          expect(w.roads.some((r) => r.pts.some(([x, z]) => Math.hypot(x - ex, z - ez) < 1))).toBe(true);
+        }
+      });
+
+      it(`${id} ${terrain}: infantry, bunkers and supplies set up in the camps`, () => {
+        setRegion(id);
+        const w = generateWorld(seed, terrain);
+        for (const s of [1, 7]) {
+          const c = createCombat(w, s);
+          const hidden = c.groups.filter((g) => ['INFANTRY', 'BUNKERS', 'SUPPLY'].includes(g.label));
+          expect(hidden.length).toBeGreaterThan(0);
+          for (const g of hidden) expect(w.camps!.some((k) => k.x === g.x && k.z === g.z)).toBe(true);
+          // every unit of theirs stands in the clearing, not in the trees
+          for (const u of c.units) if (!u.post && !u.air && hidden.some((g) => g.id === u.group)) expect(forestAt(w, u.x, u.z)).toBe(false);
+          // the guns stay in the open
+          for (const g of c.groups.filter((g) => g.label === 'AIR DEFENSE')) expect(w.camps!.some((k) => k.x === g.x && k.z === g.z)).toBe(false);
+        }
+      });
+    }
+  }
+
+  it('Western Europe and the Middle East have no camps', () => {
+    for (const [id, seed] of [['europe', 1986], ['mideast', 1991]] as const) {
+      setRegion(id);
+      const w = generateWorld(seed, 'rugged');
+      expect(w.camps ?? []).toEqual([]);
+      expect(w.trails ?? []).toEqual([]);
     }
   });
 });

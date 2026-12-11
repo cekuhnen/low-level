@@ -237,6 +237,8 @@ export class WorldView {
     }
     for (const r of world.rivers) lay(stripGeometry(r), r.dry ? PAL.wadi : PAL.river, -80);
     for (const r of world.roads) lay(stripGeometry(r), PAL.road, -70);
+    // footpaths to the camps in the woods: hidden under the trees, seen where they cross the open
+    for (const t of world.trails ?? []) lay(stripGeometry(t), PAL.road, -71);
 
     // bases: concrete pad and landing T
     for (const b of world.bases) {

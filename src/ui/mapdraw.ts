@@ -130,6 +130,10 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
     const lw = Math.max(0.6, Math.min(2, 30 / v.scale));
     for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), r.dry ? PAL.wadiMap : PAL.river, lw * 1.3);
     for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
+    // trails to the camps, faint: what intelligence has pieced together
+    g.ctx.globalAlpha = 0.6;
+    for (const t of world.trails ?? []) g.polyline(t.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw * 0.5);
+    g.ctx.globalAlpha = 1;
     if (world.heights) drawRelief(g, world, v, quiet);
     else if (world.woods) {
       // CLASSIC jungle and highland forest

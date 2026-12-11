@@ -107,6 +107,16 @@ export interface World {
   heights?: Heightfield | null;
   /** CLASSIC woods, in the jungle and highland regions; RUGGED keeps its woods on `heights`. */
   woods?: WoodGrid | null;
+  /** Jungle and highland: enemy camps in small clearings deep in the woods. */
+  camps?: Camp[];
+  /** Footpaths from each camp out to a road, under the trees. */
+  trails?: Strip[];
+}
+
+/** A camp site: the middle of its clearing. */
+export interface Camp {
+  x: number;
+  z: number;
 }
 
 /** The world's woodland, on either terrain, or null where there is none. */
@@ -497,6 +507,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     for (const fl of fields) clearForest(woods, fl.cx, fl.cz, Math.max(fl.w, fl.l) / 2 + 30);
     for (const p of world.scenery.parcels) clearForest(woods, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, 90);
     for (const b of buildings) clearForest(woods, b.x, b.z, 40);
+    addCamps(world, woods, seed);
   }
   // RUGGED: every building stands at the lowest ground under its walls
   if (heights) {
@@ -546,6 +557,87 @@ function clearForest(f: WoodGrid, x: number, z: number, r: number) {
       if (Math.hypot(f.x0 + (i + 0.5) * f.cell - x, f.z0 + (j + 0.5) * f.cell - z) < r + f.cell / 2) f.forest![j * f.n + i] = 0;
     }
   }
+}
+
+/**
+ * Radius of a camp's clearing: room for a group's vehicles and huts, and no more. The woods
+ * come in 100 m cells, so every cell reaching within this is cut: about 300 m across.
+ */
+export const CAMP_CLEARING = 85;
+/** How far from the middle of a camp its vehicles and huts stand. */
+export const CAMP_SPREAD = 60;
+
+/**
+ * Jungle and highland: camps deep in the woods, each a small clearing with a few huts at the
+ * tree line and a footpath winding out under the trees to the nearest road. Own random stream,
+ * so nothing else in the world moves. The enemy's infantry, bunker and supply groups set up here.
+ */
+function addCamps(world: World, woods: WoodGrid, seed: number) {
+  const r = rng(seed * 71 + 11);
+  const k = SCALE;
+  const home = world.home;
+  // the camps need level ground under the trees
+  const level = (x: number, z: number) => {
+    const f = world.heights;
+    if (!f) return terrainHeight(world, x, z) <= 0;
+    const s = sampleField(f, x, z);
+    return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14;
+  };
+  // deep in a wood: most of the ground for 300 m round is trees
+  const deep = (x: number, z: number) => {
+    let n = 0, t = 0;
+    for (let dx = -300; dx <= 300; dx += 100) for (let dz = -300; dz <= 300; dz += 100) { t++; if (inForest(woods, x + dx, z + dz)) n++; }
+    return n / t >= 0.85;
+  };
+  const camps: Camp[] = [];
+  for (let t = 0; camps.length < 5 * AREA && t < 4000 * AREA; t++) {
+    const x = (r() - 0.5) * (SECTOR - 1600), z = (r() - 0.5) * (SECTOR - 1600);
+    if (Math.hypot(x - home.x, z - home.z) < 2500 * k) continue;
+    if (world.bases.some((b) => Math.hypot(x - b.x, z - b.z) < 2000)) continue;
+    if (camps.some((c) => Math.hypot(c.x - x, c.z - z) < 1500 * k)) continue;
+    if (!inForest(woods, x, z) || !deep(x, z)) continue;
+    if (![[0, 0], [90, 0], [-90, 0], [0, 90], [0, -90]].every(([dx, dz]) => level(x + dx, z + dz))) continue;
+    camps.push({ x, z });
+  }
+  const trails: Strip[] = [];
+  const roadPts = world.roads.flatMap((rd) => rd.pts).filter(([x, z]) => Math.abs(x) < HALF && Math.abs(z) < HALF);
+  for (const c of camps) {
+    clearForest(woods, c.x, c.z, CAMP_CLEARING);
+    // three or four huts round the edge of the clearing
+    const n = 3 + Math.floor(r() * 2);
+    const a0 = r() * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 0.6, d = CAMP_SPREAD + r() * 12;
+      const hx = c.x + Math.sin(a) * d, hz = c.z - Math.cos(a) * d;
+      world.buildings.push({ x: hx, z: hz, w: 6 + r() * 3, l: 5 + r() * 2, h: 3.5 + r(), rot: a, kind: 'house', friendly: false });
+      clearForest(woods, hx, hz, 25);
+    }
+    // the trail: from the edge of the clearing to the nearest road
+    if (roadPts.length === 0) continue;
+    let to = roadPts[0];
+    for (const p of roadPts) if (Math.hypot(p[0] - c.x, p[1] - c.z) < Math.hypot(to[0] - c.x, to[1] - c.z)) to = p;
+    let a = Math.atan2(to[0] - c.x, -(to[1] - c.z));
+    const from: XZ = [c.x + Math.sin(a) * CAMP_CLEARING * 0.6, c.z - Math.cos(a) * CAMP_CLEARING * 0.6];
+    let pts: XZ[];
+    if (world.heights) {
+      // RUGGED: along the valleys, the easy way, as feet would find it
+      pts = routeRoad(world.heights, from, to);
+    } else {
+      pts = [from];
+      let [x, z] = from;
+      while (Math.hypot(to[0] - x, to[1] - z) > 140 && pts.length < 400) {
+        const want = Math.atan2(to[0] - x, -(to[1] - z));
+        a += clamp(Math.atan2(Math.sin(want - a), Math.cos(want - a)), -0.6, 0.6) * 0.5 + (r() - 0.5) * 0.9;
+        x += Math.sin(a) * 90;
+        z -= Math.cos(a) * 90;
+        pts.push([x, z]);
+      }
+      pts.push(to);
+    }
+    trails.push({ pts, width: 3 });
+  }
+  world.camps = camps;
+  world.trails = trails;
 }
 
 /** A field's corners and centre, for checking it lies on level ground. */

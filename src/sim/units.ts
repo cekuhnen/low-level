@@ -3,7 +3,7 @@
 
 import { REGION } from './region';
 import type { EnemyLine } from './mission';
-import { HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
+import { CAMP_SPREAD, HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
 
@@ -133,6 +133,9 @@ export interface UnitGroup {
   label: string;
 }
 
+/** Groups that set up in a camp in the woods where the region has them. */
+const CAMPED = ['INFANTRY', 'BUNKERS', 'SUPPLY'];
+
 /** The enemy groups come from the region (region.ts). */
 const themes = () => REGION.themes;
 
@@ -152,16 +155,30 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   let tries = 0;
   // RUGGED: air defence sets up where the roads run through valleys and passes
   const passes = world.heights ? valleyPoints(world) : [];
+  const camps = world.camps ?? [];
   // a bigger sector gets the set of groups again for each doubling of its side
   const THEMES = themes();
   const want = THEMES.length * SCALE;
   const k = SCALE;
   const themeOf = (i: number) => THEMES[i % THEMES.length];
+  /** Room for a group here: not too near home or too far, clear of our forward bases and the other groups. */
+  const fits = (x: number, z: number, near: boolean) => {
+    const d = Math.hypot(x - home.x, z - home.z);
+    // first groups closer to home so there is something to find quickly
+    if (d < 2500 * k || d > (near ? 5000 * k : 9000 * k)) return false;
+    if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) return false;
+    return !groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k);
+  };
   while (groups.length < want && tries < 500 * k * k) {
     tries++;
-    const guard = passes.length > 0 && (themeOf(groups.length).label === 'AIR DEFENSE' || themeOf(groups.length).label === 'BUNKERS') && tries < 300 * k * k;
+    // jungle and highland: infantry, bunkers and supplies hide in a camp in the woods, if one is free
+    const open = CAMPED.includes(themeOf(groups.length).label) ? camps.filter((c) => fits(c.x, c.z, groups.length < 2)) : [];
+    const camp = open.length > 0;
+    const guard = !camp && passes.length > 0 && (themeOf(groups.length).label === 'AIR DEFENSE' || themeOf(groups.length).label === 'BUNKERS') && tries < 300 * k * k;
     let x: number, z: number;
-    if (guard) {
+    if (camp) {
+      ({ x, z } = open[Math.floor(rand() * open.length)]);
+    } else if (guard) {
       // beside the road, not on it
       const p = passes[Math.floor(rand() * passes.length)];
       x = p.x + p.nx * 110;
@@ -170,13 +187,8 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       x = (rand() - 0.5) * (2 * HALF - 1600);
       z = (rand() - 0.5) * (2 * HALF - 1600);
     }
-    const d = Math.hypot(x - home.x, z - home.z);
-    // first groups closer to home so there is something to find quickly
-    const maxD = groups.length < 2 && !guard ? 5000 * k : 9000 * k;
-    if (d < 2500 * k || d > maxD) continue;
-    if (world.bases.some((b) => b.forward && Math.hypot(x - b.x, z - b.z) < 2000)) continue;
-    if (!flat(world, x, z, guard ? 80 : 160)) continue;
-    if (groups.some((g) => Math.hypot(g.x - x, g.z - z) < 1500 * k)) continue;
+    if (!fits(x, z, groups.length < 2 && !guard)) continue;
+    if (!camp && !flat(world, x, z, guard ? 80 : 160)) continue;
     const theme = themeOf(groups.length);
     const group: UnitGroup = { id: groups.length, x, z, label: theme.label };
     groups.push(group);
@@ -184,7 +196,8 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
     theme.kinds.forEach((kind, i) => {
       // loose column or cluster around the group centre
       const a = facing + (i - theme.kinds.length / 2) * 0.5 + (rand() - 0.5) * 0.4;
-      const r = 25 + rand() * 70;
+      // in a camp, close together under the edge of the trees
+      const r = camp ? 15 + rand() * (CAMP_SPREAD - 15) : 25 + rand() * 70;
       const ux = x + Math.sin(a) * r;
       const uz = z - Math.cos(a) * r;
       units.push({ id: units.length, kind, x: ux, y: terrainHeight(world, ux, uz), z: uz, heading: facing + (rand() - 0.5) * 0.8, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: group.id });
