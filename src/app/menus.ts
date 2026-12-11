@@ -244,11 +244,12 @@ export class BriefingScreen extends Menu {
       y += g.rich(body, x + 8, y, w - 8, P.text, PAPER_COLORS) + 3;
     };
     section('OBJECTIVES:', `Primary: {blue:${sentence(m.primary.task)}} at grid {blue:${m.primary.grid}}. ` +
-      `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.`);
+      `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.` +
+      (m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : ''));
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
     section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
-    section('DEPARTURE:', `Home base grid {blue:${gridRef(world.home.x, world.home.z)}}. Rearm at {blue:ALPHA} or {blue:BRAVO}.`);
+    section('DEPARTURE:', `Home base {blue:${gridRef(world.home.x, world.home.z)}}. Rearm at {blue:ALPHA} or {blue:BRAVO}.`);
   }
 
   private drawIntel(g: Gfx) {
@@ -294,11 +295,13 @@ export class BriefingScreen extends Menu {
         { ...m.secondary, name: 'SEC', done: false },
       ],
       note: 'BRIEFING',
+      team: m.team ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign, over: m.primary } : undefined,
       lines: [
         ...objectiveLines(m.primary, m.secondary),
+        ...(m.team ? [{ label: 'TEAM', value: m.team.grid, color: '#70b0ff' }] : []),
         { label: 'HOME', value: gridRef(world.home.x, world.home.z), color: PAL.yellow },
       ],
-      keys: [['M', 'ORDERS']],
+      keys: m.team ? [['M', 'ORDERS'], ['G', 'TEAM LASES']] : [['M', 'ORDERS']],
     });
     button(g, this.hits, { x: 238, y: 182, w: 78, h: 13 }, 'BACK TO ORDERS', () => (this.page = 'orders'), { style: 'grey', font: 'small' });
   }

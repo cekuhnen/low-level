@@ -19,6 +19,8 @@ import { decideFate, enemyNear, type Fate, type PilotStatus } from '../sim/fate'
 import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
+import { createTeam, teamSpot } from '../sim/team';
+import type { MapTeam } from '../ui/screens';
 import { masked, SKILL } from '../sim/enemy';
 import { groundKt, hoverControls, startHover, type HoverHold } from '../sim/autopilot';
 import { heightHoldCollective, nudgeHeightHold, startHeightHold, terrainWarning, type HeightHold } from '../sim/terrainfollow';
@@ -48,7 +50,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
@@ -95,6 +97,8 @@ export class Game {
   private messageAt = 0;
   private unread = false;
   private tutorial = 0;
+  /** The ground team has called in on the radio. */
+  private teamHailed = false;
   private insX = 0;
   private insZ = 0;
   private flash = 0;
@@ -194,6 +198,7 @@ export class Game {
     this.crtMode = 'msg';
     this.crtBeforeTads = null;
     this.tutorial = 0;
+    this.teamHailed = false;
     this.flash = 0;
     this.accelerated = false;
     this.endTimer = 0;
@@ -205,6 +210,7 @@ export class Game {
     this.combat.line = this.mission.line;
     this.combat.night = this.night;
     this.combat.airSight = SKIES[this.mission.sky].sight;
+    this.combat.team = this.mission.team ? createTeam(this.world, this.mission.team) : null;
     this.hover = null;
     this.heightHold = null;
     this.view.combat.setUnits(this.combat.units);
@@ -627,6 +633,12 @@ export class Game {
       const p = this.mission.primary;
       this.radio(`PRIMARY: ${p.task} AT ${p.grid}. INS SET`);
     }
+    // the ground team calls in once you are within 6 km of it
+    const team = this.combat.team;
+    if (team && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
+      this.teamHailed = true;
+      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. G FOR LASER`);
+    }
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
       this.primaryDone = true;
@@ -689,6 +701,7 @@ export class Game {
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
       storeTarget: flying && edges.includes('KeyT'),
       clearStored: flying && edges.includes('Shift+KeyT'),
+      callTeam: flying && edges.includes('KeyG'),
       select: null,
       look: this.look,
       realistic: this.settings.realisticFlight,
@@ -754,6 +767,8 @@ export class Game {
       : f.wounded ? 'You were {ink:wounded}.' : '';
     // the pilot's fate goes straight after how it ended
     if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
+    const team = this.combat.team;
+    if (team?.state === 'lost') lines.push(`{red:The ground team ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.crashed = crashed;
     this.mode = 'ended';
@@ -779,7 +794,7 @@ export class Game {
       drawSectorMap(d.begin2D(), this.world, h, this.insX, this.insZ, h.time, this.accelerated, [
         { ...this.mission.primary, done: this.primaryDone, name: 'PRI' },
         { ...this.mission.secondary, done: this.secondaryDone, name: 'SEC' },
-      ], troopsFrom(this.combat.units));
+      ], troopsFrom(this.combat.units), this.mapTeam());
       return;
     }
     const hud = this.settings.hud;
@@ -905,7 +920,10 @@ export class Game {
     const hf = hellfireStatus(c);
     const secs = hf ? `${Math.max(0, Math.ceil(hf.tgo))}S` : '';
     const hellfireLase = !!hf && hf.needsLaser;
-    const hellfire = !hf ? '' : hellfireLase ? `LASE${hf.slot ? ` ${hf.slot}` : ''} ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
+    const hellfire = !hf ? '' : hf.team ? (hellfireLase ? `NO TEAM LASER ${secs}` : `HF TEAM ${secs}`)
+      : hellfireLase ? `LASE${hf.slot ? ` ${hf.slot}` : ''} ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
+    const team = this.teamLine();
+    const spot = teamSpot(c);
     return {
       lock: mark(c.lock),
       locked: locked !== null,
@@ -916,6 +934,9 @@ export class Game {
       marks,
       rocketCue: this.settings.realisticFlight && c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
       stored,
+      team: team.text,
+      teamAlarm: team.alarm,
+      teamMark: spot ? mark(spot.id) : null,
       lockSlot: c.stored.findIndex((e) => e.id === c.lock) + 1,
       hellfire,
       hellfireLase,
@@ -925,6 +946,28 @@ export class Game {
       noteAge: c.time - c.noteAt,
       destroyedAge: c.time - c.destroyedAt,
     };
+  }
+
+  /** The ground team for the sector map. */
+  private mapTeam(): MapTeam | undefined {
+    const t = this.combat.team;
+    if (!t) return undefined;
+    const spot = teamSpot(this.combat);
+    return { x: t.p[0], z: t.p[2], callsign: t.callsign, over: this.mission.primary, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined };
+  }
+
+  /** The team's state for the HUD: "TEAM LASE 18S", or empty when it has nothing to say. */
+  private teamLine(): { text: string; alarm: boolean } {
+    const t = this.combat.team;
+    if (!t) return { text: '', alarm: false };
+    const s = (n: number) => `${Math.max(0, Math.ceil(n))}S`;
+    switch (t.state) {
+      case 'acquiring': return { text: t.quiet ? 'TEAM QUIET' : `TEAM ACQ ${s(t.timer)}`, alarm: false };
+      case 'lasing': return { text: t.quiet ? 'TEAM QUIET' : `TEAM LASE ${s(t.window)}`, alarm: false };
+      case 'moving': return { text: `TEAM MOVE ${s(t.timer)}`, alarm: false };
+      case 'pinned': return { text: 'TEAM PINNED', alarm: true };
+      default: return { text: '', alarm: false };
+    }
   }
 
   /** The rocket steering cue, as pixels left or right of the crosshair. */

@@ -53,6 +53,12 @@ export interface Targeting {
   hellfire: string;
   /** The readout asks for the laser: it flashes. */
   hellfireLase: boolean;
+  /** The ground team's state: "TEAM LASE 18S", or empty. */
+  team: string;
+  /** Pinned down: it flashes red. */
+  teamAlarm: boolean;
+  /** The ground team's laser spot on screen. */
+  teamMark: TargetMark | null;
   /** Realistic rockets: where to put the nose. x is logical pixels from the crosshair. */
   rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean } | null;
   lockName: string;

@@ -7,6 +7,7 @@ import { rng } from './math';
 import { REGION } from './region';
 import { gridRef, type World } from './terrain';
 import type { UnitGroup } from './units';
+import { placeTeam, type TeamPlan } from './team';
 
 export type EnemyLine = 1 | 2 | 3;
 
@@ -60,6 +61,8 @@ export interface Mission {
   sky: Sky;
   /** Haze limit, metres: past it everything fades into the sky. */
   visibility: number;
+  /** A ground team with a laser designator overlooking the primary, or null (team.ts). */
+  team: TeamPlan | null;
 }
 
 const TASKS: Record<string, string> = {
@@ -132,6 +135,7 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
     night,
     sky: kind,
     visibility: SKIES[kind].visibility,
+    team: placeTeam(world, seed, primary, groups),
   };
 }
 

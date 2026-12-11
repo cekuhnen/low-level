@@ -11,14 +11,14 @@ import { drawIcon, type Icon } from './art/icons';
 import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperPage, plate } from './theme';
 import { button, choiceRow, type Hits } from './widgets';
 import type { MapTroop } from './mapdraw';
-import { drawSectorPage, type MapObjective } from './sectormap';
+import { drawSectorPage, type MapObjective, type MapTeam } from './sectormap';
 
-export { drawObjectives, type MapObjective } from './sectormap';
+export { drawObjectives, type MapObjective, type MapTeam } from './sectormap';
 
 /** The sector map in flight: you, the INS cross, the objectives and what intelligence knows. */
-export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = []) {
+export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ: number, clock: number, accelerated: boolean, objectives: MapObjective[] = [], troops: MapTroop[] = [], team?: MapTeam) {
   drawSectorPage(g, {
-    world, clock, objectives, troops,
+    world, clock, objectives, troops, team,
     heli: { x: h.x, z: h.z, heading: h.heading },
     ins: { x: insX, z: insZ },
     note: accelerated ? 'TIME X2' : 'STILL FLYING',
@@ -26,6 +26,7 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       { label: 'YOU', value: gridRef(h.x, h.z), color: PAL.yellow },
       { label: 'INS', value: gridRef(insX, insZ), color: '#ff6060' },
       ...objectives.map((o) => ({ label: o.name, value: gridRef(o.x, o.z), color: o.done ? PAL.white : PAL.violet })),
+      ...(team ? [{ label: 'TEAM', value: gridRef(team.x, team.z), color: team.lost ? PAL.white : '#70b0ff' }] : []),
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
   });
@@ -49,6 +50,7 @@ const KEYS: [string, string][] = [
   ['SPACE', 'LOCK TARGET / FIRE'],
   ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
   ['T', 'STORE TARGET, SHIFT+T CLEAR'],
+  ['G', 'GROUND TEAM: LASE / STOP'],
   ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
   ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
   ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],

@@ -27,6 +27,53 @@ export interface MapObjective {
   done: boolean;
 }
 
+/** The ground team: where it is, the objective it overlooks, and its laser when on. */
+export interface MapTeam {
+  x: number;
+  z: number;
+  callsign: string;
+  /** The objective it overlooks: the green arc of good firing positions is drawn there. */
+  over: { x: number; z: number };
+  lost?: boolean;
+  /** Where its laser is, when lasing. */
+  laser?: { x: number; z: number };
+}
+
+const TEAM_BLUE = '#70b0ff';
+const ARC_GREEN = '#70ff70';
+/** How far out the arc is drawn, metres. */
+const ARC_RADIUS = 2500;
+
+/**
+ * The team as a friendly box, its laser as a red line, and at the objective the arc a
+ * Hellfire riding its laser must come from (within 60 degrees of the team's own line).
+ */
+export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number) {
+  const b = Math.atan2(t.x - t.over.x, -(t.z - t.over.z));
+  if (!t.lost) {
+    const pts: [number, number][] = [];
+    for (let k = -6; k <= 6; k++) {
+      const a = b + (k / 6) * (Math.PI / 3);
+      pts.push(toScreen(v, t.over.x + Math.sin(a) * ARC_RADIUS, t.over.z - Math.cos(a) * ARC_RADIUS));
+    }
+    const o = toScreen(v, t.over.x, t.over.z);
+    g.polyline([pts[0], o, pts[pts.length - 1]], ARC_GREEN, 0.5);
+    g.polyline(pts, ARC_GREEN, 0.8);
+  }
+  const [x, y] = toScreen(v, t.x, t.z);
+  if (t.laser && Math.floor(clock * 4) % 2 === 0) {
+    g.line(x, y, ...toScreen(v, t.laser.x, t.laser.z), '#ff4040', 0.6);
+  }
+  const c = t.lost ? PAL.white : TEAM_BLUE;
+  const bx = Math.round(x) - 3, by = Math.round(y) - 2;
+  g.rect(bx - 1, by - 1, 8, 6, PAL.black);
+  g.frame(bx, by, 6, 4, c);
+  if (t.lost) g.line(bx, by, bx + 6, by + 4, c, 0.6);
+  else g.rect(bx + 2, by + 1, 2, 2, c);
+  g.rect(Math.round(x) - 13, Math.round(y) + 4, 26, 7, 'rgba(0,0,0,0.6)');
+  g.text(t.callsign, Math.round(x), Math.round(y) + 5, c, 'small', 'center');
+}
+
 export interface PanelLine {
   label: string;
   value: string;
@@ -50,6 +97,8 @@ export interface SectorPage {
   keys: [string, string][];
   /** A warning at the top of the panel, such as STILL FLYING. */
   note?: string;
+  /** The ground team, in missions that have one. */
+  team?: MapTeam;
 }
 
 /** Objective markers: a flashing box with its name, white once achieved. */
@@ -107,6 +156,7 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   drawGridBars(g, v);
   drawBaseLabels(g, p.world, v);
   drawTroops(g, v, p.troops, p.clock, 0.75);
+  if (p.team) drawTeam(g, v, p.team, p.clock);
   drawObjectives(g, v, p.objectives, p.clock);
   const blink = Math.floor(p.clock * 3) % 2 === 0;
   if (p.markHome && blink) {

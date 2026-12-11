@@ -22,6 +22,8 @@ const NOTE_SECONDS = 2.5;
 const LOCK = '#50ff70';
 const PROMPT = '#ffd060';
 const MARK = 'rgba(255,208,96,0.75)';
+/** The ground team's laser spot. */
+const TEAM_LASER = '#ff6060';
 const CLASSIC_WHITE = '#ffffff';
 /**
  * The lock symbol brightens as the selected weapon's chance improves (out of reach, poor,
@@ -198,6 +200,14 @@ function classicBox(g: Gfx, m: TargetMark, color: string) {
 function drawHellfireMarks(g: Gfx, s: CockpitState, cy: number, color: string) {
   const t = s.targeting;
   for (const m of t.stored) hudText(g, String(m.n), m.x + Math.max(4, m.r) + 2, m.y - Math.max(4, m.r) - 6, color, 'small');
+  // the ground team's laser spot: a small cross with an L
+  if (t.teamMark) {
+    const m = t.teamMark, k = Math.max(3, m.r * 0.7);
+    hudLine(g, m.x - k, m.y - k, m.x + k, m.y + k, TEAM_LASER);
+    hudLine(g, m.x - k, m.y + k, m.x + k, m.y - k, TEAM_LASER);
+    hudText(g, 'L', m.x - Math.max(4, m.r) - 6, m.y - Math.max(4, m.r) - 6, TEAM_LASER, 'small');
+  }
+  if (t.team && (!t.teamAlarm || Math.floor(s.clock * 4) % 2 === 0)) hudText(g, t.team, W / 2 + 14, cy + 12, t.teamAlarm ? PAL.red : color, 'small');
   if (t.hellfire && (!t.hellfireLase || Math.floor(s.clock * 4) % 2 === 0)) {
     // right of the crosshair, clear of the heading scale and the notes
     hudText(g, t.hellfire, W / 2 + 14, cy + 4, t.hellfireLase ? PROMPT : color, 'small');
