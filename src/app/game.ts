@@ -34,7 +34,7 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap } from '../ui/screens';
+import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAUSE_PAGES } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
@@ -86,8 +86,8 @@ export class Game {
   private heli!: Heli;
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
-  /** The pause card's second page, on the ground team and the scout. */
-  private spottersHelp = false;
+  /** The pause card's page: keys for flying, for combat, then the spotters. */
+  private pausePage = 0;
   private look: -1 | 0 | 1 = 0;
   private crtMode: CrtMode = 'msg';
   /** The page the target camera took over from, to go back to once there is no target. */
@@ -296,7 +296,7 @@ export class Game {
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
           else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
           else if (code === 'KeyB') this.settings.autoFire = !this.settings.autoFire;
-          else if (code === 'KeyS') this.spottersHelp = !this.spottersHelp;
+          else if (code === 'KeyS') this.pausePage = (this.pausePage + 1) % PAUSE_PAGES;
           else if (code === 'KeyN') {
             this.ending = 'abort';
             this.onDone(this.report());
@@ -414,7 +414,7 @@ export class Game {
   private pause() {
     this.pausedFrom = this.mode;
     this.mode = 'paused';
-    this.spottersHelp = false;
+    this.pausePage = 0;
   }
 
   /** The systems damage page in flight, with the sim held still until it is closed. */
@@ -886,7 +886,7 @@ export class Game {
       drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
-    if (this.mode === 'paused') drawPause(g, { ...this.settings, spotters: this.spottersHelp });
+    if (this.mode === 'paused') drawPause(g, { ...this.settings, page: this.pausePage });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
