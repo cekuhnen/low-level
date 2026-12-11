@@ -69,6 +69,38 @@ export interface PauseInfo {
   autoFire: boolean;
   retro: boolean;
   sound: boolean;
+  /** The second page: how the ground team and the scout work. */
+  spotters?: boolean;
+}
+
+const SPOTTERS: [string, string[]][] = [
+  ['GROUND TEAM', [
+    'On high ground near the primary. Map: blue box, green arc at the objective.',
+    '{red:G} they lase your lock, a stored target or the worst armour they see: 6-10 s to find it, 25 s of laser, 40 s moving. {red:G} again: off.',
+    'With no lock {red:SPACE} fires on their laser, held: one after another. Realistic: fire from inside the green arc.',
+    'Spotted, they are pinned: kill the two shooters within 40 s or they are lost. A Hind near makes them go quiet.',
+  ]],
+  ['SCOUT HELICOPTER', [
+    'Waits at home. {red:J} sends it to a station facing you near the primary, about 2 minutes away. It stores up to 4 targets there.',
+    '{red:J} again: a new station facing you. {red:G} lases as the team does.',
+    'Spotted, it takes a hit and moves. A Hind hunts it: it runs to you, and you have about a minute to kill the Hind.',
+  ]],
+];
+
+/** Pause page two: the ground team and the scout helicopter. */
+function drawSpotters(g: Gfx) {
+  g.text('SPOTTERS: LASER FOR HELLFIRES', 160, 13, PAL.blue, 'big', 'center');
+  g.rect(28, 22, 264, 1, PAL.grey);
+  let y = 26;
+  for (const [title, lines] of SPOTTERS) {
+    g.text(title, 30, y, PAL.darkRed, 'small');
+    y += 7;
+    for (const l of lines) y += g.rich(l, 34, y, 240, PAL.black, { red: PAL.darkRed }, 'small') + 2;
+    y += 2;
+  }
+  g.rect(28, 177, 264, 1, PAL.grey);
+  g.text('S  BACK TO KEYS', 30, 180, PAL.blue);
+  g.text('P  CONTINUE', 200, 180, PAL.blue);
 }
 
 export function card(g: Gfx, x: number, y: number, w: number, h: number) {
@@ -77,6 +109,10 @@ export function card(g: Gfx, x: number, y: number, w: number, h: number) {
 
 export function drawPause(g: Gfx, p: PauseInfo) {
   cardBox(g, 20, 8, 280, 184);
+  if (p.spotters) {
+    drawSpotters(g);
+    return;
+  }
   g.text('LOW LEVEL - PAUSED', 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
   KEYS.forEach(([k, d], i) => {
@@ -91,6 +127,7 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text(`K  SIGHT: ${p.classicSight ? 'CLASSIC 1989' : 'MODERN'}`, 30, y + 25, PAL.blue);
   g.text('N  ABORT MISSION', 200, y + 1, PAL.blue);
   g.text('P  CONTINUE', 200, y + 9, PAL.blue);
+  g.text('S  SPOTTERS HELP', 200, y + 17, PAL.blue);
   g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, 200, y + 25, PAL.blue);
 }
 

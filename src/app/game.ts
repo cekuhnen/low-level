@@ -86,6 +86,8 @@ export class Game {
   private heli!: Heli;
   private mode: Mode = 'flying';
   private pausedFrom: Mode = 'flying';
+  /** The pause card's second page, on the ground team and the scout. */
+  private spottersHelp = false;
   private look: -1 | 0 | 1 = 0;
   private crtMode: CrtMode = 'msg';
   /** The page the target camera took over from, to go back to once there is no target. */
@@ -288,6 +290,7 @@ export class Game {
           else if (code === 'KeyT') this.settings.pedalMode = this.settings.pedalMode === 'tap' ? 'hold' : 'tap';
           else if (code === 'KeyK') this.settings.classicSight = !this.settings.classicSight;
           else if (code === 'KeyB') this.settings.autoFire = !this.settings.autoFire;
+          else if (code === 'KeyS') this.spottersHelp = !this.spottersHelp;
           else if (code === 'KeyN') {
             this.ending = 'abort';
             this.onDone(this.report());
@@ -405,6 +408,7 @@ export class Game {
   private pause() {
     this.pausedFrom = this.mode;
     this.mode = 'paused';
+    this.spottersHelp = false;
   }
 
   /** The systems damage page in flight, with the sim held still until it is closed. */
@@ -869,7 +873,7 @@ export class Game {
       drawChallenge(g, { base: this.world.bases[this.challengeBase].name, password: this.mission.password, reply: this.reply, clock: this.clock });
     }
     if (this.mode === 'landed') drawLanded(g, this.damageInfo(this.inspect), this.hits, (code) => this.landedKey(code));
-    if (this.mode === 'paused') drawPause(g, { ...this.settings });
+    if (this.mode === 'paused') drawPause(g, { ...this.settings, spotters: this.spottersHelp });
     if (this.mode === 'ended' && this.endTimer > 1.2) drawResult(g, { elapsed: h.time, crashed: this.crashed, lines: this.resultLines }, this.hits, () => this.finish());
     this.hits.end();
     d.overlay.style.cursor = this.hits.pointing ? 'pointer' : '';
