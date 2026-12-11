@@ -9,13 +9,27 @@
 // Southeast Asia: jungle over the lowland and up the slopes, rice paddies along the rivers,
 // mist and haze most days. The enemy is light and hidden: infantry, bunkers and gun pits under
 // the trees, 23 and 57 mm guns (the 57s aimed by eye in the 3rd line), no helicopters.
+//
+// Central America: rough volcanic highlands, more and higher ranges, woods on the slopes and
+// farms in the valleys, red-tiled villages. Guerrillas in camps and on the trails, few vehicles,
+// but their shoulder-fired missiles are newer and better than elsewhere.
 
 import type { EnemyLine } from './mission';
 import type { UnitKind } from './units';
 
-export type RegionId = 'europe' | 'mideast' | 'seasia';
-/** What grows: farmland and woods, desert with a watered belt, or jungle with paddies. */
-export type Land = 'temperate' | 'desert' | 'jungle';
+export type RegionId = 'europe' | 'mideast' | 'seasia' | 'camerica';
+/**
+ * What grows: farmland and woods, desert with a watered belt, jungle with paddies along the
+ * rivers, or highland forest with farms anywhere in the valleys.
+ */
+export type Land = 'temperate' | 'desert' | 'jungle' | 'highland';
+
+/** How mountainous: noise level above which ranges rise (lower is more), and peak height (m). */
+export interface Relief {
+  ranges: number;
+  peak: number;
+}
+export const NORMAL_RELIEF: Relief = { ranges: 0.43, peak: 640 };
 
 export interface Theme {
   label: string;
@@ -36,6 +50,9 @@ export interface RegionInfo {
   skies: [number, number, number, number];
   /** Enemy lines whose 57 mm guns have no radar and aim by eye. */
   opticalGuns: EnemyLine[];
+  /** Infantry carry the newer shoulder-fired missile: better seeker, longer reach, more rounds. */
+  newMissiles?: boolean;
+  relief?: Relief;
   /** Enemy groups, cycled through to fill the sector. */
   themes: Theme[];
   /** Hinds per six groups. */
@@ -79,6 +96,20 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
       { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'infantry', 'zsu'] },
       { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'bunker', 'btr', 's60'] },
       { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'infantry', 'zsu'] },
+    ],
+  },
+  camerica: {
+    id: 'camerica', name: 'CENTRAL AMERICA', place: 'Central America', unit: '82ND AIRBORNE DIVISION',
+    temp: [66, 92], land: 'highland', hinds: 1, skies: [0.35, 0.3, 0.25, 0.1], opticalGuns: [2, 3],
+    newMissiles: true, relief: { ranges: 0.36, peak: 780 },
+    // guerrilla bands and their camps, a few trucks and captured guns
+    themes: [
+      { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'infantry', 'truck', 'zsu'] },
+      { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'infantry', 'truck'] },
+      { label: 'AIR DEFENSE', kinds: ['infantry', 'infantry', 'zsu', 's60', 'truck'] },
+      { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'infantry', 'infantry'] },
+      { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'bunker', 'btr', 'zsu'] },
+      { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'bunker', 'infantry', 's60'] },
     ],
   },
 };

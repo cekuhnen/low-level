@@ -27,8 +27,9 @@ export function toWorld(v: MapView, sx: number, sy: number): [number, number] {
   return [v.cx + (sx - v.x - v.w / 2) * v.scale, v.cz + (sy - v.y - v.h / 2) * v.scale * PIXEL_ASPECT];
 }
 
-// RUGGED relief on the map: height bands in the hill colour, darker and then white with height
-const RELIEF_COLS = ['#d8b878', '#d4a060', '#c08850', '#a87040', '#8c5c38', '#ececec'];
+// RUGGED relief on the map: height bands in the hill colour, darker with height, then the
+// region's peak colour (snow in Europe)
+const RELIEF_COLS = ['#d8b878', '#d4a060', '#c08850', '#a87040', '#8c5c38', 'peak'];
 const RELIEF_STEP = 100;
 
 interface ReliefRun {
@@ -108,7 +109,7 @@ function drawRuns(g: Gfx, v: MapView, runs: ReliefRun[], colour: (r: ReliefRun) 
 function drawRelief(g: Gfx, world: World, v: MapView, quiet: boolean) {
   // quiet: paler relief, so the symbols on top stand out
   if (quiet) g.ctx.globalAlpha = 0.55;
-  drawRuns(g, v, reliefRuns(world), (r) => RELIEF_COLS[r.band]);
+  drawRuns(g, v, reliefRuns(world), (r) => (r.band === RELIEF_COLS.length - 1 ? PAL.mapPeak : RELIEF_COLS[r.band]));
   if (quiet) g.ctx.globalAlpha = 0.7;
   drawRuns(g, v, forestRuns(world), () => PAL.forestMap);
   g.ctx.globalAlpha = 1;

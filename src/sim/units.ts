@@ -73,10 +73,13 @@ export const THREATS: Partial<Record<UnitKind, Threat>> = {
 };
 
 const OPTICAL_S60: Threat = { ...THREATS.s60!, track: 'optical' };
+/** The newer shoulder-fired missile: a better seeker, a little more reach, three rounds. */
+const NEW_MISSILE: Threat = { ...THREATS.infantry!, seeker: 'fair', range: 4200, trackTime: 10, ammo: 3 };
 
 /** A unit's weapon as fielded in the current region and enemy line (some 57s have no radar). */
 export function threatOf(kind: UnitKind, line: EnemyLine): Threat | undefined {
   if (kind === 's60' && REGION.opticalGuns.includes(line)) return OPTICAL_S60;
+  if (kind === 'infantry' && REGION.newMissiles) return NEW_MISSILE;
   return THREATS[kind];
 }
 

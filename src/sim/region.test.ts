@@ -100,6 +100,40 @@ describe('Southeast Asia', () => {
   });
 });
 
+describe('Central America', () => {
+  let world: World;
+  let europe: World;
+  beforeAll(() => {
+    setRegion('europe');
+    europe = generateWorld(1983, 'rugged');
+    setRegion('camerica');
+    world = generateWorld(1983, 'rugged');
+  });
+  afterAll(() => setRegion('europe'));
+  const high = (w: World) => w.heights!.rise.filter((r) => r > 150).length;
+
+  it('is rougher than Europe on the same seed', () => {
+    expect(high(world)).toBeGreaterThan(high(europe) * 1.3);
+    expect(Math.max(...world.heights!.rise)).toBeGreaterThan(Math.max(...europe.heights!.rise));
+  });
+
+  it('keeps its villages and farms out of the forest, farms anywhere in the valleys', () => {
+    const f = world.heights!;
+    expect(world.fields.length).toBeGreaterThanOrEqual(5);
+    expect(world.fields.some((fl) => !nearStrip(world.rivers, fl.cx, fl.cz, IRRIGATED))).toBe(true);
+    for (const fl of world.fields) expect(inForest(f, fl.cx, fl.cz)).toBe(false);
+    for (const b of world.buildings) expect(inForest(f, b.x, b.z)).toBe(false);
+  });
+
+  it('arms its guerrillas with the newer missile', () => {
+    expect(threatOf('infantry', 3)?.seeker).toBe('fair');
+    expect(threatOf('infantry', 3)!.range).toBeGreaterThan(3500);
+    const c = createCombat(world, 1983);
+    expect(c.units.some((u) => u.kind === 'tank')).toBe(false);
+    expect(c.units.filter((u) => u.kind === 'infantry').length).toBeGreaterThan(20);
+  });
+});
+
 describe('Western Europe', () => {
   it('keeps every river wet and its fields anywhere', () => {
     setRegion('europe');
@@ -107,5 +141,6 @@ describe('Western Europe', () => {
     expect(world.rivers.every((r) => !r.dry)).toBe(true);
     expect(world.fields.length).toBeGreaterThan(30);
     expect(threatOf('s60', 3)?.track).toBe('radar');
+    expect(threatOf('infantry', 3)?.seeker).toBe('poor');
   });
 });

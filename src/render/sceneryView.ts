@@ -162,7 +162,7 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const trees: TreeAt[] = [];
   const colours = [PAL.treeA, PAL.treeB, PAL.treeC].map((c) => new THREE.Color(c));
   // jungle canopy is closed: fewer, wider crowns cover more ground for far fewer triangles
-  const jungle = REGION.land === 'jungle';
+  const jungle = REGION.land === 'jungle' || REGION.land === 'highland';
   const perCell = jungle ? 5 : TREES_PER_CELL;
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (let j = 0; j < f.n; j++) {
@@ -184,7 +184,7 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   if (!floor.length) return;
   ground.add(drapeGeometry(geometry(floor), world), PAL.forestFloor, -84);
   // one mesh per tile, so woods out of view are skipped
-  const shape = REGION.land === 'desert' ? palmGeometry() : REGION.land === 'jungle' ? canopyGeometry() : coneGeometry();
+  const shape = REGION.land === 'desert' ? palmGeometry() : REGION.land === 'jungle' || REGION.land === 'highland' ? canopyGeometry() : coneGeometry();
   tiledInstances(scene, shape, flirAware(lambert('#ffffff')), trees);
 }
 

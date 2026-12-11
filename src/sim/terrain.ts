@@ -410,7 +410,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     const f = buildRugged(seed, SECTOR, 1200, {
       strips: rivers.map((r) => ({ pts: r.pts, flat: r.width / 2 + 110, ramp: 650 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 450 : 800, ramp: 700 })),
-    });
+    }, REGION.relief);
     heights = f;
     // roads join the same places as on CLASSIC, but the way a road builder would: along the
     // valleys and over the passes, on an even bed cut into the slopes
@@ -435,7 +435,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     f.forest = buildForest(f, seed, {
       strips: [...rivers, ...roads].map((r) => ({ pts: r.pts, flat: r.width / 2 + 75, ramp: 1 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 400 : 650, ramp: 1 })),
-    }, REGION.land === 'jungle' ? JUNGLE : undefined);
+    }, REGION.land === 'jungle' ? JUNGLE : REGION.land === 'highland' ? HIGHLAND : undefined);
     // desert: no woods, only palm groves along the river
     if ((REGION.land === 'desert')) f.forest = palmGroves(f, seed, wet, roads, bases);
   }
@@ -451,7 +451,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
     if (heights && fieldCorners(f).some(([x, z]) => !onLowland(relief, x, z))) continue;
     // desert and jungle: fields (paddies in the jungle) only where a river waters them
-    if (REGION.land !== 'temperate' && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
+    if ((REGION.land === 'desert' || REGION.land === 'jungle') && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
     fields.push(f);
   }
 
@@ -471,7 +471,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
   world.scenery = addScenery(world);
   // jungle: clearings for the paddies, crops and villages
-  if (REGION.land === 'jungle' && heights?.forest) {
+  if ((REGION.land === 'jungle' || REGION.land === 'highland') && heights?.forest) {
     for (const fl of fields) clearForest(heights, fl.cx, fl.cz, Math.max(fl.w, fl.l) / 2 + 30);
     for (const p of world.scenery.parcels) clearForest(heights, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, 90);
     for (const b of buildings) clearForest(heights, b.x, b.z, 40);
@@ -512,6 +512,8 @@ function palmGroves(f: Heightfield, seed: number, wet: Strip[], roads: Strip[], 
 
 /** Jungle cover: thick on the lowland, still dense up the slopes. */
 const JUNGLE: ForestCover = { cover: 0.4, slope: 0.95, rise: 520 };
+/** Highland forest: thick on the slopes, broken by farms in the valleys, thinning near the tops. */
+const HIGHLAND: ForestCover = { cover: 0.5, slope: 0.85, rise: 480 };
 
 /** Cut a round clearing into the woods. */
 function clearForest(f: Heightfield, x: number, z: number, r: number) {

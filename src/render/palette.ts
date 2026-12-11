@@ -65,6 +65,8 @@ export const PAL = {
   band6: '#9a968e',
   snow: '#e6e8ee',
   rock: '#7a6a5a',
+  /** The highest band on the map: snow in Europe, bare rock elsewhere. */
+  mapPeak: '#ececec',
 };
 
 type Land = Partial<Record<keyof typeof PAL, string>>;
@@ -106,6 +108,7 @@ const DESERT: Land = {
   band6: '#b09078',
   snow: '#d8c8a8',
   rock: '#8a5a3c',
+  mapPeak: '#6c4630',
 };
 
 /** Jungle: deep greens, bright flooded paddies, red-brown earth roads, thatch, a humid sky. */
@@ -142,9 +145,47 @@ const JUNGLE: Land = {
   band6: '#6a6a5a',
   snow: '#7a7a6a',
   rock: '#6a5040',
+  mapPeak: '#5a6a3c',
 };
 
-const LANDS: Record<RegionId, Land> = { europe: EUROPE, mideast: DESERT, seasia: JUNGLE };
+/** Highland: dark montane forest, green pasture and coffee, red earth, white walls, red tiles. */
+const HIGHLAND: Land = {
+  sky: '#88b0dc',
+  grass: '#4a8a34',
+  grassDark: '#3c7a2c',
+  grassLight: '#5c9a40',
+  fieldA: '#6aa83c',
+  fieldB: '#2e6a30',
+  fieldC: '#9ab050',
+  wheat: '#c0b050',
+  ploughed: '#8a5a38',
+  rape: '#7ab048',
+  furrowDark: '#6a4a2c',
+  furrowLight: '#a07850',
+  hill: '#6a7a44',
+  road: '#a06a44',
+  building: '#e0d8c8',
+  wallWhite: '#ece6d8',
+  roof: '#b04a30',
+  roofRed: '#c05434',
+  olive: '#4a6a2c',
+  forestFloor: '#1c4a24',
+  treeA: '#1c4c26',
+  treeB: '#24602c',
+  treeC: '#2e6a34',
+  forestMap: '#1c4c26',
+  band1: '#3e7c32',
+  band2: '#3a7036',
+  band3: '#4a6a3a',
+  band4: '#5a6448',
+  band5: '#5e5a52',
+  band6: '#4a4646',
+  snow: '#3a3636',
+  rock: '#4e4642',
+  mapPeak: '#5a4a44',
+};
+
+const LANDS: Record<RegionId, Land> = { europe: EUROPE, mideast: DESERT, seasia: JUNGLE, camerica: HIGHLAND };
 
 /** Repaint the land for a region. Build the world view after this; the maps follow at once. */
 export function applyRegionPalette(id: RegionId) {

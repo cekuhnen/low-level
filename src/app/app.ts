@@ -23,7 +23,7 @@ import { setRegion, type RegionId } from '../sim/region';
 import { applyRegionPalette } from '../render/palette';
 
 /** One sector per region; missions vary the enemy, not the ground. Training flies over Europe. */
-const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991, seasia: 1966 };
+const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991, seasia: 1966, camerica: 1983 };
 
 export function regionFor(s: Settings): RegionId {
   return s.training ? 'europe' : s.region;

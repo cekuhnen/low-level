@@ -7,6 +7,7 @@
 // banks, roads are routed along valleys and over passes and cut an even bed of their own,
 // and the bases sit on a levelled pad.
 
+import { NORMAL_RELIEF, type Relief } from './region';
 import { clamp, rng, smoothstep } from './math';
 
 export interface Heightfield {
@@ -29,8 +30,6 @@ export interface Heightfield {
 
 /** Cell size of the grid. Big enough that the facets read as facets. */
 export const RUGGED_CELL = 100;
-/** Highest a ridge can climb before the clearance masks, in metres. */
-const PEAK = 640;
 /** The lowland's swell, in metres: long low hills and dips between the ranges. */
 const SWELL = 75;
 
@@ -136,7 +135,7 @@ function clearanceMask(c: Clearance, x: number, z: number): number {
  * Mountain ranges for a square of `size` metres centred on the origin, plus `margin` beyond
  * each edge where the ground tapers back to level so it meets the flat plain outside.
  */
-export function buildRugged(seed: number, size: number, margin: number, clear: Clearance): Heightfield {
+export function buildRugged(seed: number, size: number, margin: number, clear: Clearance, relief: Relief = NORMAL_RELIEF): Heightfield {
   const cell = RUGGED_CELL;
   const n = Math.ceil((size + 2 * margin) / cell);
   const x0 = -(n * cell) / 2;
@@ -164,13 +163,13 @@ export function buildRugged(seed: number, size: number, margin: number, clear: C
       low[j * (n + 1) + i] = l;
       // where the ranges are: broad blobs a few kilometres across
       const c = fbm(big, x / 4200, z / 4200, 3);
-      const range = smoothstep(0.43, 0.6, c);
+      const range = smoothstep(relief.ranges, relief.ranges + 0.17, c);
       let v = 0;
       if (range > 0) {
         // crests and side spurs inside a range
         const r = ridged(crest, x / 2300, z / 2300, 4);
         const d = fbm(fine, x / 450, z / 450, 2);
-        v = PEAK * range * (0.12 + 0.88 * Math.pow(r, 1.35)) * (0.82 + 0.36 * d);
+        v = relief.peak * range * (0.12 + 0.88 * Math.pow(r, 1.35)) * (0.82 + 0.36 * d);
         // here and there the slopes break into terraces and flat-topped mesas
         const m = smoothstep(0.56, 0.68, fbm(mesa, x / 3000, z / 3000, 2));
         if (m > 0) {
