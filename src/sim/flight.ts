@@ -104,8 +104,10 @@ export const THRUST_MAX = (G * MAX_WEIGHT_LB * LB) / 0.85;
 export const EASY_LIFT = (1.15 * 0.85) / 0.93; // same feel as before realistic got more power
 /** Easy mode bank angle while the cyclic is held left or right. */
 export const EASY_BANK = 30 * DEG;
-/** Easy mode: below this speed a bank turns the nose at the rate it would at this speed (30 kt, about 21 degrees a second at 30 degrees of bank). */
-export const EASY_TURN_MIN_SPEED = 30 * KT;
+/** Easy mode: turn rate at the full EASY_BANK, the same at every speed. */
+export const EASY_TURN_RATE = 24 * DEG;
+/** Realistic mode: sideways drag of the fuselage, so a sidestep from the hover settles at a modest speed (about 20 kt at 10 degrees of bank). */
+export const SIDE_DRAG = 140;
 /** Easy mode nose up / down limit. */
 export const EASY_PITCH_LIMIT = 25 * DEG;
 /** Tail rotor: turn rate per tap, most taps, and build-up / die-away speed in taps per second for hold mode. */
@@ -343,7 +345,7 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   fy -= weight;
   const q = 0.5 * 1.225 * rho;
   const dragF = -q * 5.0 * uf * Math.abs(uf) - 0.01 * mass * uf;
-  const dragR = -q * 18 * ur * Math.abs(ur) - 0.08 * mass * ur;
+  const dragR = -q * (s.realisticFlight ? SIDE_DRAG : 18) * ur * Math.abs(ur) - 0.08 * mass * ur;
   fx += dragF * fhx + dragR * rhx;
   fz += dragF * fhz + dragR * rhz;
   fy += -q * 15 * ay * Math.abs(ay);
@@ -383,8 +385,10 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
   }
   // Realistic: in forward flight the fin keeps the nose straight and the tail rotor only trims,
   // so turning is done by banking. Easy: A and D turn the nose at any speed.
-  const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, kt) : 1;
-  if (s.realisticFlight && kt > 40) h.pedal = 0;
+  // Forward airspeed only: sidestepping or backing up from the hover, the tail rotor still holds the nose.
+  const fwdKt = Math.max(0, uf) / KT;
+  const pedalFade = s.realisticFlight ? 1 - smoothstep(20, 40, fwdKt) : 1;
+  if (s.realisticFlight && fwdKt > 40) h.pedal = 0;
   const canYaw = !h.onGround || h.thrustRatio > 0.9;
   const pedalTarget = canYaw ? h.pedal * PEDAL_STEP * pedalFade * stall : 0;
   h.yawRate = lag(h.yawRate, pedalTarget, 0.35, dt);
@@ -394,20 +398,20 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // Realistic: the tilted rotor's sideways pull curves the flight path, and the fin swings the
     // nose round to follow the airflow (weathervaning). A banked turn comes out of that by itself,
     // as tight as the rotor is pulling, at any speed: there is no speed band where the craft
-    // hangs banked without turning. Slow, the fin has no grip and a bank just slides you sideways.
+    // hangs banked without turning. Without forward speed the tail rotor holds the nose and a bank
+    // is a sidestep: the craft slides sideways, settling at a modest speed, and keeps its heading.
     if (!h.onGround && vh > 0.5) {
       const slip = Math.atan2(ur, uf);
-      h.heading += WEATHERVANE * smoothstep(18, 40, kt) * Math.sin(slip) * Math.max(0, Math.cos(h.pitch)) * dt;
+      h.heading += WEATHERVANE * smoothstep(18, 40, fwdKt) * Math.sin(slip) * Math.max(0, Math.cos(h.pitch)) * dt;
     }
   } else {
-    // Easy: coordinated turn, g*tan(bank)/V up to 60 degrees, fading to nothing when inverted
+    // Easy: coordinated turn, growing with tan(bank) up to 60 degrees, fading to nothing when inverted
     // or vertical. The flight path comes round with the nose, so the craft does not end up
     // sideways; the turn stands in for the sideways pull of the tilted rotor, which is taken out
-    // so it is not counted twice. This holds at every speed: slow or hovering, a bank turns the
-    // nose at the rate it would at EASY_TURN_MIN_SPEED instead of sliding off sideways and
-    // building up speed.
+    // so it is not counted twice. The rate is set by the bank alone, the same at every speed, so
+    // the arrows give a brisk turn whether hovering or at full speed, and never a sideways slide.
     const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
-    const turnRate = (G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, EASY_TURN_MIN_SPEED);
+    const turnRate = (EASY_TURN_RATE * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.tan(EASY_BANK);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
       const side = Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);

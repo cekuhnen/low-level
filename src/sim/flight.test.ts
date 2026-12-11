@@ -104,6 +104,14 @@ describe('forward flight', () => {
     expect(h.vx).toBeGreaterThan(3);
   });
 
+  it('a steeper sidestep from the hover keeps the nose still and settles at a modest speed', () => {
+    const h = createFlyingHeli(0, 0, 0, 300 * FT);
+    h.lever = h.coll = 0.9;
+    run(h, 8, hold(0, 20, 0.9));
+    expect(Math.abs(h.heading)).toBeLessThan(2 * DEG);
+    expect(Math.hypot(h.vx, h.vz) / KT).toBeLessThan(40);
+  });
+
   it('the tail rotor turns the nose only when slow', () => {
     const h = createFlyingHeli(0, 0, 0, 300 * FT);
     h.lever = h.coll = 0.9;
@@ -212,6 +220,19 @@ describe('easy mode', () => {
     expect((h.heading - before) / DEG).toBeGreaterThan(20);
     run(h, 4, () => ({}), env(), EASY);
     expect(Math.abs(h.roll / DEG)).toBeLessThan(1);
+  });
+
+  it('the arrows turn just as briskly at 120 knots as in the hover', () => {
+    const rate = (kt: number) => {
+      const h = createFlyingHeli(0, 0, 0, 500 * FT, kt);
+      h.lever = h.coll = 0.8;
+      run(h, 2, () => ({ stickX: 1 }), env(), EASY);
+      const before = h.heading;
+      run(h, 1, () => ({ stickX: 1 }), env(), EASY);
+      return (h.heading - before) / DEG;
+    };
+    expect(rate(0)).toBeGreaterThan(20);
+    expect(rate(120)).toBeGreaterThan(20);
   });
 
   for (const kt0 of [0, 20, 35]) {
