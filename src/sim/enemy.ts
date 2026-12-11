@@ -26,6 +26,8 @@
 
 import { COCKPIT_SYSTEMS, WOUND_CHANCE } from './fate';
 import type { Combat, Vec3 } from './combat';
+import { lineOfSight } from './combat';
+import { HIND_SEES_SCOUT, hindBurst, scoutFlying, scoutPos } from './scout';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, KT } from './math';
@@ -556,16 +558,30 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
   // same sight rules as the ground crews, from higher up: low and slow near the ground hides you
   const sight = Math.min(HIND_SIGHT, visualRange(c, h) * HIND_EYES * (inTreeCover(world, h.x, h.y, h.z) ? TREE_COVER : 1));
   st.seen = !h.crashed && c.los[u.id] && dist < sight && !(h.agl < CLUTTER_AGL && dist > CLUTTER_RANGE);
-  // near one of our bases you are under its air defence: the Hind turns back
-  const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(h.x - b.x, h.z - b.z) < BASE_COVER);
+  // our scout helicopter, if it sees it and it is nearer than you, is the prey instead
+  let prey: Vec3 = hc, preyV: Vec3 = [h.vx, h.vy, h.vz], preyDist = dist, onScout = false;
+  const team = c.team;
+  if (scoutFlying(team)) {
+    const sp = scoutPos(team.scout);
+    const sd = len(sub(sp, pos));
+    if (sd < HIND_SEES_SCOUT && (!st.seen || sd < dist) && lineOfSight(world, pos, sp)) {
+      prey = sp;
+      preyV = [0, 0, 0];
+      preyDist = sd;
+      onScout = true;
+    }
+  }
+  const seen = st.seen || onScout;
+  // near one of our bases the prey is under its air defence: the Hind turns back
+  const covered = world.bases.some((b, i) => b.friendly && !c.hostileBases.includes(i) && Math.hypot(prey[0] - b.x, prey[2] - b.z) < BASE_COVER);
   a.modeTime += dt;
   a.gunCool -= dt;
   const homeDist = Math.hypot(a.homeX - u.x, a.homeZ - u.z);
   if (covered && (a.mode === 'attack' || a.mode === 'extend')) {
     a.mode = 'return';
     a.modeTime = 0;
-  } else if ((a.mode === 'wait' || a.mode === 'return') && st.seen && !covered) {
-    if (a.mode === 'wait') {
+  } else if ((a.mode === 'wait' || a.mode === 'return') && seen && !covered) {
+    if (a.mode === 'wait' && !onScout) {
       c.alert = 'HIND IS AIRBORNE';
       c.alertAt = c.time;
     }
@@ -574,7 +590,7 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
   } else if (a.mode === 'return' && homeDist < 120) {
     a.mode = 'wait';
     a.modeTime = 0;
-  } else if (a.mode === 'attack' && dist < 350) {
+  } else if (a.mode === 'attack' && preyDist < 350) {
     a.mode = 'extend';
     a.modeTime = 0;
   } else if (a.mode === 'extend' && a.modeTime > 7) {
@@ -587,7 +603,7 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
   if (a.mode !== 'wait') {
     speed = HIND_SPEED;
     if (a.mode === 'attack' || a.mode === 'return') {
-      const lead = add(hc, [h.vx, 0, h.vz], dist / 400);
+      const lead = add(prey, [preyV[0], 0, preyV[2]], preyDist / 400);
       const want = a.mode === 'return' ? Math.atan2(a.homeX - u.x, -(a.homeZ - u.z)) : Math.atan2(lead[0] - u.x, -(lead[2] - u.z));
       let diff = want - u.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -595,7 +611,7 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
     }
     const ahead = terrainHeight(world, u.x + Math.sin(u.heading) * 300, u.z - Math.cos(u.heading) * 300);
     wantY = Math.max(terrainHeight(world, u.x, u.z), ahead) + 25;
-    if (a.mode === 'attack') wantY = Math.max(wantY, hc[1] + 5);
+    if (a.mode === 'attack') wantY = Math.max(wantY, prey[1] + 5);
   }
   a.vx = Math.sin(u.heading) * speed;
   a.vz = -Math.cos(u.heading) * speed;
@@ -606,14 +622,17 @@ function stepHind(c: Combat, h: Heli, world: World, u: Unit, st: ThreatState, dt
 
   // mostly fires forward: guns when the nose is on you
   const fwd: Vec3 = [Math.sin(u.heading), 0, -Math.cos(u.heading)];
-  const off = Math.acos(clamp(dot(fwd, norm([to[0], 0, to[2]])), -1, 1));
-  if (a.mode === 'attack' && st.seen && dist < 1600 && off < 0.17 && a.gunCool <= 0) {
+  const toPrey = onScout ? sub(prey, pos) : to;
+  const off = Math.acos(clamp(dot(fwd, norm([toPrey[0], 0, toPrey[2]])), -1, 1));
+  if (a.mode === 'attack' && seen && preyDist < 1600 && off < 0.17 && a.gunCool <= 0) {
     a.gunCool = 3 * c.skill.reload;
     st.burst = 12;
+    a.onScout = onScout;
     c.events.push({ sound: 'enemyGun', p: pos });
+    if (onScout) hindBurst(c);
   }
   if (st.burst > 0) {
     st.burst--;
-    fireRound(c, add(pos, fwd, 8), hc, [h.vx, h.vy, h.vz], 0.01 * c.skill.spread);
+    fireRound(c, add(pos, fwd, 8), a.onScout ? prey : hc, a.onScout ? preyV : [h.vx, h.vy, h.vz], 0.01 * c.skill.spread);
   }
 }

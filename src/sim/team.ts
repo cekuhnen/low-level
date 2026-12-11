@@ -17,9 +17,14 @@
 // left for about 40 seconds the team is lost, which counts as one of our own units destroyed. A Hind within 1.5 km
 // makes them go quiet (laser off) until it has gone.
 //
+// Some missions have an OH-58D scout helicopter instead (scout.ts): it lases the same way,
+// but flies where it is sent (J), finds and stores targets itself, and Hinds hunt it.
+//
 // Pure simulation: no three.js, no DOM.
 
 import type { Combat } from './combat';
+import type { Heli } from './flight';
+import { createScout, scoutBusy, scoutHit, scoutHop, stepScout, type Scout } from './scout';
 import { lineOfSight, suitsWeapon, TAB_PRIORITY, unitCentre } from './combat';
 import { rng } from './math';
 import { gridRef, terrainHeight, HALF, type World } from './terrain';
@@ -29,7 +34,11 @@ import type { Vec3 } from './vec';
 
 /** Where the orders put the team. */
 export interface TeamPlan {
+  /** A ground team on a hill (the default), or a scout helicopter starting at home. */
+  kind?: 'ground' | 'scout';
   callsign: string;
+  /** The objective a scout watches (x, z). */
+  over?: [number, number];
   x: number;
   z: number;
   grid: string;
@@ -38,7 +47,10 @@ export interface TeamPlan {
 export type TeamState = 'ready' | 'acquiring' | 'lasing' | 'moving' | 'pinned' | 'lost';
 
 export interface Team {
+  kind: 'ground' | 'scout';
   callsign: string;
+  /** The scout helicopter's flight, for kind 'scout'. */
+  scout?: Scout;
   /** The team's eyes and laser, a little above the ground. */
   p: Vec3;
   state: TeamState;
@@ -80,6 +92,9 @@ export const TEAM_ANGLE = 60 * Math.PI / 180;
 const EYE = 2;
 
 const CALLSIGNS = ['SABRE', 'GHOST', 'DAGGER', 'RANGER', 'TALON', 'VIKING'];
+const SCOUT_CALLSIGNS = ['KIOWA', 'WARRIOR', 'COUGAR', 'SHADOW'];
+/** Of the missions with armour at the primary and no ground team, this share get a scout. */
+const SCOUT_SHARE = 0.7;
 
 // ---------------------------------------------------------------- placement
 
@@ -87,14 +102,25 @@ const CALLSIGNS = ['SABRE', 'GHOST', 'DAGGER', 'RANGER', 'TALON', 'VIKING'];
  * Most missions get a team on high ground 1.5 to 2.8 km from the primary, on our side of it,
  * with a clear view of it and well away from every other enemy group; not when the primary
  * has fewer than two targets worth a Hellfire (a supply column, a mostly infantry position).
- * Its own random stream, so the rest of the orders stay the same.
+ * Its own random stream, so the rest of the orders stay the same. Of the others with armour
+ * at the primary, most get a scout helicopter instead, waiting at the home base.
  */
 export function placeTeam(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): TeamPlan | null {
-  const rand = rng(seed * 17 + 5);
-  if (rand() > 0.6) return null;
   // the group's kinds, as units.ts deals them out
   const kinds = REGION.themes[primary.id % REGION.themes.length].kinds;
   if (kinds.filter((k) => UNIT_TYPES[k].armor !== 'soft').length < 2) return null;
+  const ground = placeGround(world, seed, primary, groups);
+  if (ground) return ground;
+  const rand = rng(seed * 19 + 7);
+  if (rand() > SCOUT_SHARE) return null;
+  const home = world.home;
+  const callsign = `${SCOUT_CALLSIGNS[Math.floor(rand() * SCOUT_CALLSIGNS.length)]} ${1 + Math.floor(rand() * 4)}`;
+  return { kind: 'scout', callsign, x: home.x, z: home.z, grid: gridRef(home.x, home.z), over: [primary.x, primary.z] };
+}
+
+function placeGround(world: World, seed: number, primary: UnitGroup, groups: UnitGroup[]): TeamPlan | null {
+  const rand = rng(seed * 17 + 5);
+  if (rand() > 0.6) return null;
   const home = world.home;
   const toHome = Math.atan2(home.x - primary.x, -(home.z - primary.z));
   const target: Vec3 = [primary.x, terrainHeight(world, primary.x, primary.z) + 1.5, primary.z];
@@ -116,8 +142,11 @@ export function placeTeam(world: World, seed: number, primary: UnitGroup, groups
 }
 
 export function createTeam(world: World, plan: TeamPlan): Team {
+  const scout = plan.kind === 'scout' ? createScout(world, plan.x, plan.z, plan.over ?? [plan.x, plan.z]) : undefined;
   return {
+    kind: scout ? 'scout' : 'ground',
     callsign: plan.callsign,
+    scout,
     p: [plan.x, terrainHeight(world, plan.x, plan.z) + EYE, plan.z],
     state: 'ready', target: null, timer: 0, window: 0, quiet: false, hp: 100, attackers: [],
   };
@@ -125,19 +154,19 @@ export function createTeam(world: World, plan: TeamPlan): Team {
 
 // ---------------------------------------------------------------- behaviour
 
-function say(c: Combat, t: Team, msg: string) {
+export function say(c: Combat, t: Team, msg: string) {
   c.alert = `${t.callsign}: ${msg}`;
   c.alertAt = c.time;
 }
 
-function sees(t: Team, u: Unit, world: World): boolean {
+export function sees(t: Team, u: Unit, world: World): boolean {
   if (!u.alive || !u.enemy || u.air) return false;
   const p = unitCentre(u);
   return Math.hypot(p[0] - t.p[0], p[2] - t.p[2]) < TEAM_SIGHT && lineOfSight(world, t.p, p);
 }
 
 /** What they lase: the lock, then the stored targets, then the most dangerous armour they see. */
-function pickTarget(c: Combat, t: Team, world: World): number | null {
+export function pickTarget(c: Combat, t: Team, world: World): number | null {
   const fits = (id: number) => suitsWeapon('hellfire', c.units[id]) && sees(t, c.units[id], world);
   if (c.lock !== null && fits(c.lock)) return c.lock;
   const stored = c.stored.find((e) => fits(e.id));
@@ -154,6 +183,12 @@ export function callTeam(c: Combat, world: World) {
   if (!t) {
     c.note = 'NO GROUND TEAM';
     c.noteAt = c.time;
+    return;
+  }
+  // a scout lases only on station
+  const busy = t.state !== 'lost' ? scoutBusy(t) : null;
+  if (busy) {
+    say(c, t, busy);
     return;
   }
   switch (t.state) {
@@ -208,11 +243,14 @@ function watchers(c: Combat, t: Team, world: World): Unit[] {
     && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < SPOT_RANGE && lineOfSight(world, unitCentre(u), t.p));
 }
 
-export function stepTeam(c: Combat, world: World, dt: number) {
+export function stepTeam(c: Combat, h: Heli, world: World, dt: number) {
   const t = c.team;
-  if (!t || t.state === 'lost') return;
-  // a Hind about: heads down, laser off
-  const hind = c.units.some((u) => u.alive && u.enemy && u.air && !u.air.falling && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < HIND_QUIET);
+  if (!t) return;
+  // a scout that went down still falls
+  if (t.scout) stepScout(c, t, h, world, dt);
+  if ((t.state as TeamState) === 'lost') return;
+  // a Hind about: heads down, laser off (the scout deals with Hinds its own way)
+  const hind = !t.scout && c.units.some((u) => u.alive && u.enemy && u.air && !u.air.falling && Math.hypot(u.x - t.p[0], u.z - t.p[2]) < HIND_QUIET);
   if (hind !== t.quiet) {
     t.quiet = hind;
     if (t.state === 'lasing' || t.state === 'acquiring') say(c, t, hind ? 'HIND OVERHEAD. GOING QUIET' : 'HIND GONE. LASER BACK ON');
@@ -238,15 +276,31 @@ export function stepTeam(c: Combat, world: World, dt: number) {
       if (t.quiet) break;
       t.window -= dt;
       if (t.window <= 0) {
+        t.target = null;
+        if (t.scout) {
+          t.state = 'ready';
+          scoutHop(c, t, world, null);
+          break;
+        }
         t.state = 'moving';
         t.timer = TEAM_MOVE;
-        t.target = null;
         say(c, t, `LASER OFF. MOVING. READY IN ${TEAM_MOVE} SECONDS`);
         break;
       }
-      // lasing gives them away, a little each second
+      // lasing gives them away, a little each second (a scout shows only its mast sight)
       const eyes = watchers(c, t, world);
-      if (eyes.length && c.rand() < 1 - Math.pow(1 - SPOT_RATE * dt, eyes.length)) {
+      const rate = SPOT_RATE * (t.scout ? 0.5 : 1);
+      if (eyes.length && c.rand() < 1 - Math.pow(1 - rate * dt, eyes.length)) {
+        if (t.scout) {
+          // a helicopter takes the hit and gets out of sight
+          t.state = 'ready';
+          t.target = null;
+          const u = eyes[0];
+          say(c, t, `TAKING FIRE FROM ${unitName(u.kind)}. DISPLACING`);
+          scoutHit(c, t, 25);
+          if ((t.state as TeamState) !== 'lost') scoutHop(c, t, world, u);
+          break;
+        }
         t.state = 'pinned';
         t.target = null;
         const range = (u: Unit) => Math.hypot(u.x - t.p[0], u.z - t.p[2]);
@@ -266,14 +320,7 @@ export function stepTeam(c: Combat, world: World, dt: number) {
         break;
       }
       t.hp -= FIRE_RATE * t.attackers.length * dt;
-      if (t.hp <= 0) {
-        t.hp = 0;
-        t.state = 'lost';
-        t.attackers = [];
-        c.friendlyKills++;
-        c.alert = `CONTACT LOST WITH ${t.callsign}`;
-        c.alertAt = c.time;
-      }
+      if (t.hp <= 0) loseTeam(c, t);
       break;
     }
     case 'moving':
@@ -286,9 +333,26 @@ export function stepTeam(c: Combat, world: World, dt: number) {
   }
 }
 
+/** Lost: counts as one of our own units destroyed. */
+export function loseTeam(c: Combat, t: Team) {
+  t.hp = 0;
+  t.state = 'lost';
+  t.target = null;
+  t.attackers = [];
+  c.friendlyKills++;
+  c.alert = `CONTACT LOST WITH ${t.callsign}`;
+  c.alertAt = c.time;
+}
+
 /** Their target is gone: on to the next one while the laser time lasts. */
 function next(c: Combat, t: Team, world: World) {
   const id = t.window > REACQUIRE ? pickTarget(c, t, world) : null;
+  if (id === null && t.scout) {
+    t.state = 'ready';
+    t.target = null;
+    say(c, t, 'TARGET DOWN. NO MORE IN SIGHT');
+    return;
+  }
   if (id === null) {
     t.state = t.window > 0 ? 'ready' : 'moving';
     t.timer = t.state === 'moving' ? TEAM_MOVE : 0;

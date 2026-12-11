@@ -277,6 +277,29 @@ function model(kind: UnitKind): THREE.Group {
   return g;
 }
 
+/** Our OH-58D scout: small round cabin, the ball sight on the mast over the rotor, a thin tail. */
+function scoutModel(): THREE.Group {
+  const g = new THREE.Group();
+  const BODY = '#4a5236', GLASS = '#203040';
+  const cabin = new THREE.Mesh(new THREE.SphereGeometry(1.2, 6, 4), lambert(BODY));
+  cabin.scale.set(1, 1, 1.6);
+  cabin.position.set(0, 1.4, -0.4);
+  g.add(cabin, box(1.6, 0.6, 1.2, GLASS, 0, 1.5, -1.8));
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.3, 5, 4), lambert(BODY));
+  boom.rotation.x = Math.PI / 2;
+  boom.position.set(0, 1.6, 3.6);
+  g.add(boom, box(0.15, 1.3, 0.7, BODY, 0, 1.4, 6));
+  g.add(box(0.15, 1, 0.15, '#2a2a2a', 0, 2.4, -0.2));
+  const sight = new THREE.Mesh(new THREE.SphereGeometry(0.45, 6, 4), lambert('#2a2a2a'));
+  sight.position.set(0, 3.9, -0.2);
+  g.add(sight, box(2.2, 0.1, 0.15, '#2a2a2a', 0, 0.2, 0));
+  const rotor = new THREE.Mesh(new THREE.CylinderGeometry(5.3, 5.3, 0.05, 10), new THREE.MeshBasicMaterial({ color: '#202020', transparent: true, opacity: 0.35, depthWrite: false }));
+  rotor.position.y = 3.2;
+  rotor.name = 'rotor';
+  g.add(rotor);
+  return g;
+}
+
 function wreckify(g: THREE.Group, u: Unit) {
   for (const f of flashesOf(g)) f.removeFromParent();
   g.userData.flashes = [];
@@ -389,6 +412,8 @@ export class CombatView {
   }
   private unitMeshes: THREE.Group[] = [];
   private wrecked: boolean[] = [];
+  /** Our scout helicopter, when the mission has one. */
+  private scoutMesh: THREE.Group | null = null;
   private tracers: Pool<THREE.Mesh>;
   private missiles: Pool<THREE.Mesh>;
   private blasts: Pool<THREE.Mesh>;
@@ -456,6 +481,23 @@ export class CombatView {
     });
   }
 
+  private syncScout(c: Combat) {
+    const s = c.team?.scout;
+    if (!s) {
+      if (this.scoutMesh) this.scoutMesh.visible = false;
+      return;
+    }
+    if (!this.scoutMesh) {
+      this.scoutMesh = scoutModel();
+      this.group.add(this.scoutMesh);
+    }
+    const m = this.scoutMesh;
+    m.visible = s.mode !== 'wreck';
+    m.position.set(s.x, s.y, s.z);
+    const moving = s.mode === 'transit' || s.mode === 'evade';
+    m.rotation.set(moving ? -0.12 : 0, -s.heading, s.mode === 'down' ? 0.5 : 0, 'YXZ');
+  }
+
   /** The model drawn for unit `i`, for the target camera to frame. */
   unitObject(i: number): THREE.Object3D | undefined {
     return this.unitMeshes[i];
@@ -477,6 +519,7 @@ export class CombatView {
   /** `eye` is the camera position: motor glows are sized to stay a pixel or two across. */
   sync(c: Combat, eye: THREE.Vector3) {
     const glow = (x: number, y: number, z: number) => Math.max(GLOW_MIN, eye.distanceTo(tmp.set(x, y, z)) * GLOW_SIZE);
+    this.syncScout(c);
     c.units.forEach((u, i) => {
       const m = this.unitMeshes[i];
       if (u.air) {

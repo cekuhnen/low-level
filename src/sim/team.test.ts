@@ -53,10 +53,16 @@ describe('ground team placement', () => {
   const { groups } = placeUnits(world, 1986);
 
   it('most missions have one, overlooking the primary from 1.5 to 2.8 km, clear of other groups', () => {
-    let teams = 0;
+    let teams = 0, scouts = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const m = generateMission(seed, world, groups, 3);
       if (!m.team) continue;
+      if (m.team.kind === 'scout') {
+        // the others with armour at the primary mostly get a scout, waiting at home
+        scouts++;
+        expect([m.team.x, m.team.z]).toEqual([world.home.x, world.home.z]);
+        continue;
+      }
       teams++;
       const p = groups[m.primary.group];
       const d = Math.hypot(m.team.x - p.x, m.team.z - p.z);
@@ -68,6 +74,7 @@ describe('ground team placement', () => {
     }
     expect(teams).toBeGreaterThan(10);
     expect(teams).toBeLessThan(35);
+    expect(scouts).toBeGreaterThan(2);
   });
 
   it('only where the primary has armour to lase', () => {

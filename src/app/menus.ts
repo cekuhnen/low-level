@@ -245,7 +245,8 @@ export class BriefingScreen extends Menu {
     };
     section('OBJECTIVES:', `Primary: {blue:${sentence(m.primary.task)}} at grid {blue:${m.primary.grid}}. ` +
       `Secondary: {blue:${sentence(m.secondary.task)}} at grid {blue:${m.secondary.grid}}.` +
-      (m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : ''));
+      (m.team?.kind === 'scout' ? ` Scout {blue:${m.team.callsign}} at home: {blue:J} sends it, {blue:G} lases.`
+        : m.team ? ` Team {blue:${m.team.callsign}} at {blue:${m.team.grid}} lases on {blue:G}.` : ''));
     section('SIGNALS:', `Password {blue:${m.password}}, countersign {blue:${m.countersign}}. ` +
       'A forward base will challenge you. {red:Answer wrong and its guns open up.}');
     section('TIME AND WEATHER:', `${weatherText(m)} Lift up to {blue:${num(maxWeight(m.tempF))} lb}.`);
@@ -295,13 +296,14 @@ export class BriefingScreen extends Menu {
         { ...m.secondary, name: 'SEC', done: false },
       ],
       note: 'BRIEFING',
-      team: m.team ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign, over: m.primary } : undefined,
+      team: m.team && m.team.kind !== 'scout' ? { x: m.team.x, z: m.team.z, callsign: m.team.callsign, over: m.primary } : undefined,
       lines: [
         ...objectiveLines(m.primary, m.secondary),
-        ...(m.team ? [{ label: 'TEAM', value: m.team.grid, color: '#70b0ff' }] : []),
+        ...(m.team ? [{ label: m.team.kind === 'scout' ? 'SCOUT' : 'TEAM', value: m.team.kind === 'scout' ? 'HOME' : m.team.grid, color: '#70b0ff' }] : []),
         { label: 'HOME', value: gridRef(world.home.x, world.home.z), color: PAL.yellow },
       ],
-      keys: m.team ? [['M', 'ORDERS'], ['G', 'TEAM LASES']] : [['M', 'ORDERS']],
+      keys: m.team?.kind === 'scout' ? [['M', 'ORDERS'], ['J', 'SCOUT GOES'], ['G', 'SCOUT LASES']]
+        : m.team ? [['M', 'ORDERS'], ['G', 'TEAM LASES']] : [['M', 'ORDERS']],
     });
     button(g, this.hits, { x: 238, y: 182, w: 78, h: 13 }, 'BACK TO ORDERS', () => (this.page = 'orders'), { style: 'grey', font: 'small' });
   }

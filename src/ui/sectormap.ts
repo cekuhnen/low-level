@@ -37,6 +37,12 @@ export interface MapTeam {
   lost?: boolean;
   /** Where its laser is, when lasing. */
   laser?: { x: number; z: number };
+  /** A scout helicopter, drawn as one. */
+  air?: boolean;
+  /** Draw the firing arc (false while a scout is not on station). */
+  arc?: boolean;
+  /** Not drawn (a scout on the pad). */
+  hidden?: boolean;
 }
 
 const TEAM_BLUE = '#70b0ff';
@@ -49,8 +55,9 @@ const ARC_RADIUS = 4500;
  * Hellfire riding its laser must come from (within 60 degrees of the team's own line).
  */
 export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number) {
+  if (t.hidden) return;
   const b = Math.atan2(t.x - t.over.x, -(t.z - t.over.z));
-  if (!t.lost) {
+  if (!t.lost && t.arc !== false) {
     const pts: [number, number][] = [];
     for (let k = -6; k <= 6; k++) {
       const a = b + (k / 6) * (Math.PI / 3);
@@ -67,9 +74,16 @@ export function drawTeam(g: Gfx, v: MapView, t: MapTeam, clock: number) {
   const c = t.lost ? PAL.white : TEAM_BLUE;
   const bx = Math.round(x) - 3, by = Math.round(y) - 2;
   g.rect(bx - 1, by - 1, 8, 6, PAL.black);
-  g.frame(bx, by, 6, 4, c);
-  if (t.lost) g.line(bx, by, bx + 6, by + 4, c, 0.6);
-  else g.rect(bx + 2, by + 1, 2, 2, c);
+  if (t.air) {
+    // a helicopter: rotor bar over a body
+    g.rect(bx, by, 7, 1, c);
+    g.rect(bx + 2, by + 2, 3, 2, c);
+    if (t.lost) g.line(bx, by, bx + 6, by + 4, PAL.white, 0.6);
+  } else {
+    g.frame(bx, by, 6, 4, c);
+    if (t.lost) g.line(bx, by, bx + 6, by + 4, c, 0.6);
+    else g.rect(bx + 2, by + 1, 2, 2, c);
+  }
   g.rect(Math.round(x) - 13, Math.round(y) + 4, 26, 7, 'rgba(0,0,0,0.6)');
   g.text(t.callsign, Math.round(x), Math.round(y) + 5, c, 'small', 'center');
 }

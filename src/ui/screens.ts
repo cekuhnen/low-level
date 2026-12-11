@@ -26,7 +26,7 @@ export function drawSectorMap(g: Gfx, world: World, h: Heli, insX: number, insZ:
       { label: 'YOU', value: gridRef(h.x, h.z), color: PAL.yellow },
       { label: 'INS', value: gridRef(insX, insZ), color: '#ff6060' },
       ...objectives.map((o) => ({ label: o.name, value: gridRef(o.x, o.z), color: o.done ? PAL.white : PAL.violet })),
-      ...(team ? [{ label: 'TEAM', value: gridRef(team.x, team.z), color: team.lost ? PAL.white : '#70b0ff' }] : []),
+      ...(team ? [{ label: team.air ? 'SCOUT' : 'TEAM', value: team.hidden ? 'PAD' : gridRef(team.x, team.z), color: team.lost ? PAL.white : '#70b0ff' }] : []),
     ],
     keys: [['CLICK', 'SET INS'], ['ARROWS', 'MOVE INS'], ['=', 'FAST TIME'], ['M', 'BACK']],
   });
@@ -51,6 +51,7 @@ const KEYS: [string, string][] = [
   ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
   ['T', 'STORE TARGET, SHIFT+T CLEAR'],
   ['G', 'GROUND TEAM: LASE / STOP'],
+  ['J', 'SCOUT: GO FORWARD / MOVE'],
   ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
   ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
   ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],

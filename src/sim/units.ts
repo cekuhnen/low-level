@@ -105,6 +105,8 @@ export interface AirState {
   gunCool: number;
   /** Shot down and falling. */
   falling: boolean;
+  /** The last burst was at our scout helicopter, not you. */
+  onScout?: boolean;
 }
 
 export interface Unit {

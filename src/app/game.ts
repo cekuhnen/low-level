@@ -20,6 +20,7 @@ import type { Ending } from '../sim/scoring';
 import type { UnitKind } from '../sim/units';
 import { saveSettings } from './settings';
 import { createTeam, teamSpot } from '../sim/team';
+import { eta } from '../sim/scout';
 import type { MapTeam } from '../ui/screens';
 import { masked, SKILL } from '../sim/enemy';
 import { groundKt, hoverControls, startHover, type HoverHold } from '../sim/autopilot';
@@ -50,7 +51,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyG', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyG', 'KeyJ', 'KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
@@ -635,9 +636,14 @@ export class Game {
     }
     // the ground team calls in once you are within 6 km of it
     const team = this.combat.team;
-    if (team && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
+    if (team && !team.scout && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
       this.teamHailed = true;
       this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. G FOR LASER`);
+    }
+    // the scout reminds you once you are airborne
+    if (team?.scout && !this.teamHailed && team.scout.mode === 'pad' && !h.onGround && h.agl > 15) {
+      this.teamHailed = true;
+      this.radio(`${team.callsign}: SCOUT ON THE PAD. J TO SEND ME FORWARD`);
     }
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {
@@ -702,6 +708,7 @@ export class Game {
       storeTarget: flying && edges.includes('KeyT'),
       clearStored: flying && edges.includes('Shift+KeyT'),
       callTeam: flying && edges.includes('KeyG'),
+      sendScout: flying && edges.includes('KeyJ'),
       select: null,
       look: this.look,
       realistic: this.settings.realisticFlight,
@@ -768,7 +775,7 @@ export class Game {
     // the pilot's fate goes straight after how it ended
     if (fateLine) lines.splice(crashed ? 2 : 1, 0, fateLine);
     const team = this.combat.team;
-    if (team?.state === 'lost') lines.push(`{red:The ground team ${team.callsign} was lost.}`);
+    if (team?.state === 'lost') lines.push(`{red:The ${team.scout ? 'scout helicopter' : 'ground team'} ${team.callsign} was lost.}`);
     this.resultLines = lines.filter(Boolean);
     this.crashed = crashed;
     this.mode = 'ended';
@@ -953,7 +960,12 @@ export class Game {
     const t = this.combat.team;
     if (!t) return undefined;
     const spot = teamSpot(this.combat);
-    return { x: t.p[0], z: t.p[2], callsign: t.callsign, over: this.mission.primary, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined };
+    const s = t.scout;
+    return {
+      x: t.p[0], z: t.p[2], callsign: t.callsign, over: this.mission.primary, lost: t.state === 'lost', laser: spot ? { x: spot.x, z: spot.z } : undefined,
+      // the scout: drawn as a helicopter, the arc only once on station; on the pad it is at home
+      air: !!s, arc: !s || s.mode === 'station', hidden: s?.mode === 'pad',
+    };
   }
 
   /** The team's state for the HUD: "TEAM LASE 18S", or empty when it has nothing to say. */
@@ -961,6 +973,15 @@ export class Game {
     const t = this.combat.team;
     if (!t) return { text: '', alarm: false };
     const s = (n: number) => `${Math.max(0, Math.ceil(n))}S`;
+    const sc = t.scout;
+    if (sc && t.state !== 'lost') {
+      if (sc.mode === 'evade') return { text: `SCOUT HIND ${Math.round(t.hp)}%`, alarm: true };
+      if (sc.mode === 'transit') return { text: `SCOUT ENRT ${s(eta(sc))}`, alarm: false };
+      if (t.state === 'acquiring') return { text: `SCOUT ACQ ${s(t.timer)}`, alarm: false };
+      if (t.state === 'lasing') return { text: `SCOUT LASE ${s(t.window)}`, alarm: false };
+      if (sc.mode === 'station') return { text: 'SCOUT READY', alarm: false };
+      return { text: '', alarm: false };
+    }
     switch (t.state) {
       case 'acquiring': return { text: t.quiet ? 'TEAM QUIET' : `TEAM ACQ ${s(t.timer)}`, alarm: false };
       case 'lasing': return { text: t.quiet ? 'TEAM QUIET' : `TEAM LASE ${s(t.window)}`, alarm: false };

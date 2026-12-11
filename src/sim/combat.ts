@@ -50,6 +50,7 @@ import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from '
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
 import { callTeam, stepTeam, teamAngleOk, teamOn, teamSpot, type Team } from './team';
+import { sendScout } from './scout';
 import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine } from './mission';
 
@@ -152,6 +153,8 @@ export interface CombatInput {
   clearStored?: boolean;
   /** G: call the ground team to lase, or stand them down. */
   callTeam?: boolean;
+  /** J: send the scout helicopter forward, or to a new station facing you. */
+  sendScout?: boolean;
 }
 
 /** A stored target and where TADS last saw it. */
@@ -290,7 +293,7 @@ const HELLFIRE_TERMINAL = 2.5;
 const HELLFIRE_SEEKER = 20 * DEG;
 /** ...and keeps flying to a spot it lost this long ago. */
 const HELLFIRE_GRACE = 1;
-const MAX_STORED = 4;
+export const MAX_STORED = 4;
 /** Fired at a target behind a hill, a Hellfire climbs this far above the highest ground on the way. */
 const HELLFIRE_CLEARANCE = 60;
 /** It cannot be fired at ground that rises steeper than this within 300 m ahead. */
@@ -667,6 +670,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   // after Tab, so Tab then T in one step stores the new lock
   storeKeys(c, input);
   if (input.callTeam) callTeam(c, world);
+  if (input.sendScout) sendScout(c, world);
 
   if (!input.fireHeld) c.fireBlocked = false;
   // the target the gun was firing at is gone: stop, don't swing forward and carry on
@@ -709,7 +713,7 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
   countermeasures(c, h, input);
   stepRounds(c, world, dt);
   stepMissiles(c, world, dt);
-  stepTeam(c, world, dt);
+  stepTeam(c, h, world, dt);
   stepEnemies(c, h, world, dt, input.realistic);
   wingStations(c);
   const reason = applyDamage(c.damage, h, c.time, dt);
