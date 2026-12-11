@@ -6,7 +6,7 @@ import type { AppContext } from './app';
 import { WorldView } from '../render/world';
 import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
 import {
-  createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
+  createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { MFD_SCREEN, MFD_TITLE } from '../ui/cockpitLayout';
@@ -48,7 +48,7 @@ const MAP_SCALES = [4, 8, 15, 30, 60, 120];
 /** "FLEW INTO THE TREES" -> "Flew into the trees". */
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const SIM_KEYS = new Set(['KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
+const SIM_KEYS = new Set(['KeyT', 'KeyA', 'KeyD', 'KeyX', 'Digit1', 'Digit2', 'Digit3', 'KeyW', 'KeyS', 'Space', 'Tab', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyF', 'KeyC', 'Digit8', 'Digit0']);
 type CrtMode = 'tads' | 'map' | 'down' | 'msg';
 const CRT_PAGES: CrtMode[] = ['tads', 'map', 'down', 'msg'];
 const WEAPON_KEYS: Record<string, Weapon> = { Digit4: 'sidewinder', Digit5: 'rockets', Digit6: 'hellfire', Digit7: 'cannon' };
@@ -271,7 +271,7 @@ export class Game {
       }
       if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {
         // F and C mean something else with Shift, judged at the moment of the press
-        this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC') ? `Shift+${code}` : code);
+        this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC' || code === 'KeyT') ? `Shift+${code}` : code);
       }
       switch (this.mode) {
         case 'paused':
@@ -687,6 +687,8 @@ export class Game {
       fireHeld: flying && this.input.held('Space'),
       nextTarget: flying && edges.includes('Tab') && !this.input.shift,
       prevTarget: flying && edges.includes('Tab') && this.input.shift,
+      storeTarget: flying && edges.includes('KeyT'),
+      clearStored: flying && edges.includes('Shift+KeyT'),
       select: null,
       look: this.look,
       realistic: this.settings.realisticFlight,
@@ -892,6 +894,18 @@ export class Game {
         if (m) marks.push(m);
       }
     }
+    // stored targets where TADS last saw them, and the Hellfires on their way
+    const stored: Targeting['stored'] = [];
+    c.stored.forEach((e, i) => {
+      const p = this.view.project(e.p);
+      if (!p) return;
+      const u = c.units[e.id];
+      stored.push({ x: p[0], y: p[1], r: (UNIT_TYPES[u.kind].radius / Math.max(1, rangeTo(h, u))) * pxPerTan * PIXEL_ASPECT + 2, n: i + 1 });
+    });
+    const hf = hellfireStatus(c);
+    const secs = hf ? `${Math.max(0, Math.ceil(hf.tgo))}S` : '';
+    const hellfireLase = !!hf && hf.needsLaser;
+    const hellfire = !hf ? '' : hellfireLase ? `LASE${hf.slot ? ` ${hf.slot}` : ''} ${secs}` : `HF ${secs}${hf.inFlight > 1 ? ` +${hf.inFlight - 1}` : ''}`;
     return {
       lock: mark(c.lock),
       locked: locked !== null,
@@ -901,6 +915,10 @@ export class Game {
       accuracy,
       marks,
       rocketCue: this.settings.realisticFlight && c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
+      stored,
+      lockSlot: c.stored.findIndex((e) => e.id === c.lock) + 1,
+      hellfire,
+      hellfireLase,
       lockName: locked ? unitName(locked.kind) : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
       note: c.note,

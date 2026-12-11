@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createCombat, lineOfSight, stepCombat, visibleTargets, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
+import { createCombat, lineOfSight, stepCombat, eyePos, rocketCue, gunSigma, type Combat, type CombatInput, type Weapon } from './combat';
 import { createThreatStates } from './enemy';
+import { SYS } from './damage';
 import { createFlyingHeli, type Heli } from './flight';
 import { generateWorld, makeHill, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { placeUnits, UNIT_TYPES, type Unit, type UnitKind } from './units';
@@ -101,20 +102,41 @@ describe('TADS', () => {
     expect(c.candidate).toBeNull();
   });
 
-  it('Tab locks the target nearest the crosshair, then steps by range; Shift+Tab steps back', () => {
+  it('Tab locks the most dangerous target first, then steps down the list; Shift+Tab steps back', () => {
     const world = flatWorld();
-    // 0 far and off to the right, 1 close and to the left, 2 dead ahead at middle range
-    const { c, h } = setup(world, [['truck', 500, -2500], ['tank', -300, -900], ['bmp', 0, -1500]]);
+    // 0 a truck dead ahead, 1 a tank off to the left, 2 an APC, 3 a SAM far off to the right
+    const { c, h } = setup(world, [['truck', 0, -1500], ['tank', -300, -900], ['bmp', 100, -1200], ['sa9', 900, -2500]]);
     h.pitch = -1.5 * (Math.PI / 180);
-    expect(visibleTargets(c, h, 0)[0]).toBe(2);
+    const tab = (prev = false) => stepCombat(c, h, world, { ...idle(), nextTarget: !prev, prevTarget: prev }, DT);
+    tab();
+    expect(c.lock).toBe(3); // the SAM, though it is the farthest
+    tab();
+    expect(c.lock).toBe(1);
+    tab();
+    expect(c.lock).toBe(2);
+    tab();
+    expect(c.lock).toBe(0); // the truck comes last
+    tab();
+    expect(c.lock).toBe(3); // and round again
+    tab(true);
+    expect(c.lock).toBe(0);
+  });
+
+  it('with Hellfire selected, Tab and the prompt skip trucks and infantry', () => {
+    const world = flatWorld();
+    const { c, h } = setup(world, [['infantry', 0, -800], ['truck', 50, -1000], ['tank', -400, -1600]]);
+    h.pitch = -1 * (Math.PI / 180);
+    select(c, h, world, 'hellfire');
+    expect(c.candidate).toBeNull(); // the infantry under the cross is no Hellfire target
     stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
     expect(c.lock).toBe(2);
     stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
-    expect(c.lock).toBe(0); // after the middle one comes the farthest
+    expect(c.lock).toBe(2); // the only one
+    c.lock = null;
+    c.units[2].alive = false;
     stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
-    expect(c.lock).toBe(1); // and round to the closest
-    stepCombat(c, h, world, { ...idle(), prevTarget: true }, DT);
-    expect(c.lock).toBe(0);
+    expect(c.lock).toBeNull();
+    expect(c.note).toBe('NO HELLFIRE TARGETS');
   });
 
   it('prompts within 12 degrees of the crosshair', () => {
@@ -428,6 +450,131 @@ describe('aiming', () => {
         expect(side, `range ${range}`).toBeGreaterThan(range >= 1500 ? 5 : 2.5);
         if (range >= 1500) expect(peak, `range ${range}`).toBeGreaterThan(25);
       }
+    }
+  });
+});
+
+describe('Hellfire targets', () => {
+  /** Two tanks ahead, 2 and 2.6 km out, a little apart. */
+  function pair(world: World, altitude = 40) {
+    const r = setup(world, [['tank', -150, -2000], ['tank', 200, -2600]], altitude);
+    aimAt(r.h, r.c.units[0]);
+    r.c.selected = 'hellfire';
+    return r;
+  }
+
+  it('easy: fire and forget, lock one, fire, lock the next, fire', () => {
+    const world = flatWorld();
+    const { c, h } = pair(world);
+    c.lock = 0;
+    press(c, h, world);
+    stepCombat(c, h, world, { ...idle(), nextTarget: true }, DT);
+    expect(c.lock).toBe(1);
+    press(c, h, world);
+    c.lock = null; // nobody keeps either in sight
+    run(c, h, world, 12);
+    expect(c.stores.hellfire).toBe(6);
+    expect(c.units.map((u) => u.alive)).toEqual([false, false]);
+  });
+
+  it('T stores the lock, up to four, and again clears it; Shift+T clears them all', () => {
+    const world = flatWorld();
+    const kinds: [UnitKind, number, number][] = [0, 1, 2, 3, 4].map((k) => ['tank', k * 100 - 200, -1500]);
+    const { c, h } = setup(world, kinds);
+    const store = () => stepCombat(c, h, world, { ...idle(), storeTarget: true }, DT);
+    store();
+    expect(c.note).toBe('LOCK A TARGET TO STORE');
+    for (const id of [0, 1, 2, 3]) {
+      c.lock = id;
+      store();
+    }
+    expect(c.stored.map((e) => e.id)).toEqual([0, 1, 2, 3]);
+    c.lock = 4;
+    store();
+    expect(c.note).toBe('STORE FULL');
+    c.lock = 1;
+    store();
+    expect(c.note).toBe('TARGET 2 CLEARED');
+    expect(c.stored.map((e) => e.id)).toEqual([0, 2, 3]);
+    c.units[2].hp = 0.1;
+    c.units[2].alive = false;
+    stepCombat(c, h, world, idle(), DT);
+    expect(c.stored.map((e) => e.id)).toEqual([0, 3]); // the dead drop out
+    stepCombat(c, h, world, { ...idle(), clearStored: true }, DT);
+    expect(c.stored).toEqual([]);
+  });
+
+  for (const realistic of [false, true]) {
+    it(`${realistic ? 'realistic' : 'easy'}: held Space ripples one Hellfire onto each stored target, then stops`, () => {
+      const world = flatWorld();
+      const { c, h } = pair(world);
+      c.lock = 0;
+      stepCombat(c, h, world, { ...idle(), storeTarget: true }, DT);
+      c.lock = 1;
+      stepCombat(c, h, world, { ...idle(), storeTarget: true }, DT);
+      c.lock = 0;
+      // hold the trigger for 9 s: two go, a third would have no target of its own
+      stepCombat(c, h, world, { ...idle(), firePressed: true, fireHeld: true, realistic }, DT);
+      run(c, h, world, 9, { fireHeld: true, realistic });
+      expect(c.stores.hellfire).toBe(6);
+      run(c, h, world, 10, { realistic });
+      expect(c.units.map((u) => u.alive)).toEqual([false, false]);
+      expect(c.stored).toEqual([]);
+    });
+  }
+
+  it('realistic: the laser moves on to the next missile\'s target after the first hits', () => {
+    const world = flatWorld();
+    const { c, h } = pair(world);
+    c.stored = [{ id: 0, p: [-150, 1.4, -2000] }, { id: 1, p: [200, 1.4, -2600] }];
+    c.lock = 0;
+    press(c, h, world, { realistic: true });
+    run(c, h, world, 3, { realistic: true });
+    press(c, h, world, { realistic: true });
+    let movedOn = false;
+    for (let t = 0; t < 15; t += DT) {
+      stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
+      if (!c.units[0].alive && c.lock === 1) movedOn = true;
+    }
+    expect(movedOn).toBe(true);
+    expect(c.units.map((u) => u.alive)).toEqual([false, false]);
+  });
+
+  it('realistic: with the laser gone at the end the missile misses; easy, it still hits', () => {
+    for (const realistic of [true, false]) {
+      const world = flatWorld();
+      const { c, h } = setup(world, [['tank', 0, -2500]], 40);
+      aimAt(h, c.units[0]);
+      c.selected = 'hellfire';
+      c.lock = 0;
+      press(c, h, world, { realistic });
+      run(c, h, world, 2, { realistic });
+      c.damage.systems[SYS.optics] = 2; // TADS gone: no laser, no new lock
+      run(c, h, world, 12, { realistic });
+      expect(c.units[0].alive, realistic ? 'realistic' : 'easy').toBe(realistic);
+    }
+  });
+
+  it('realistic: fired from behind a hill at a stored target, it hits if you pop up to lase at the end', () => {
+    for (const popUp of [true, false]) {
+      const world = flatWorld();
+      const hill = makeHill(0, -1500, 40, 200, 6, 0, 1, 0);
+      world.hills.push(hill);
+      for (let ix = -2; ix <= 2; ix++) for (let iz = -4; iz <= 0; iz++) world.grid.set(ix * 10007 + iz, [hill]);
+      const { c, h } = setup(world, [['tank', 0, -2500]], 8);
+      expect(lineOfSight(world, eyePos(h), [0, 1.4, -2500])).toBe(false);
+      h.heading = 0;
+      c.selected = 'hellfire';
+      c.stored = [{ id: 0, p: [0, 1.4, -2500] }];
+      press(c, h, world, { realistic: true });
+      expect(c.stores.hellfire).toBe(7);
+      expect(c.lock).toBeNull();
+      for (let t = 0; t < 14 && c.missiles.length; t += DT) {
+        const m = c.missiles[0];
+        if (popUp && m && Math.hypot(m.p[0], m.p[2] + 2500) < 1600) h.y = 150;
+        stepCombat(c, h, world, { ...idle(), realistic: true }, DT);
+      }
+      expect(c.units[0].alive, popUp ? 'popped up' : 'stayed down').toBe(!popUp);
     }
   });
 });

@@ -48,6 +48,7 @@ const KEYS: [string, string][] = [
   ['3', 'ROTOR ENGAGE / DISENGAGE'],
   ['SPACE', 'LOCK TARGET / FIRE'],
   ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
+  ['T', 'STORE TARGET, SHIFT+T CLEAR'],
   ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
   ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
   ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],

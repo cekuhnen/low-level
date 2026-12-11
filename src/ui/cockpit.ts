@@ -45,6 +45,14 @@ export interface Targeting {
   accuracy: 0 | 1 | 2 | 3;
   /** Other enemy units in sight (Easy flight only). */
   marks: TargetMark[];
+  /** Stored targets on screen, where last seen, with their numbers 1 to 4. */
+  stored: (TargetMark & { n: number })[];
+  /** The lock's stored number, or 0. */
+  lockSlot: number;
+  /** Hellfires in flight: "HF 6S +1", or "LASE 2 3S" when the next one needs the laser. */
+  hellfire: string;
+  /** The readout asks for the laser: it flashes. */
+  hellfireLase: boolean;
   /** Realistic rockets: where to put the nose. x is logical pixels from the crosshair. */
   rocketCue: { x: number; pitch: -1 | 0 | 1; onTarget: boolean } | null;
   lockName: string;
@@ -468,6 +476,7 @@ function drawTadsPage(g: Gfx, s: CockpitState) {
     shadowText(`${(t.lockRange / 1000).toFixed(2)} KM`, r.x + 2, r.y + r.h - 7, c);
     shadowText(t.accuracy === 0 ? 'NO SHOT' : 'LOCK', r.x + r.w - 2, r.y + r.h - 7, LOCK_SHADES[t.accuracy], 'right');
     shadowText(t.lockBearing, r.x + r.w - 2, r.y + 2, c, 'right');
+    if (t.lockSlot) shadowText(`STORED ${t.lockSlot}`, r.x + 2, r.y + 9, '#ffd060');
   } else if (t.destroyedAge < 2.5) {
     shadowText('DESTROYED', cx, r.y + 2, '#ffd060', 'center');
   } else {

@@ -1,10 +1,16 @@
 // Combat, the player's side: TADS targeting and the four weapons against ground units.
 //
 // TADS: a target within 12 degrees of the crosshair, in view and not hidden behind a hill,
-// raises a "TARGET" prompt; Space locks it. Tab locks the target nearest the crosshair, then
-// each further Tab steps to the next target in view by range, closest first; Shift+Tab steps
-// back. The TADS turret turns 120 degrees either side of the nose (30 up, 60 down), so the
+// raises a "TARGET" prompt; Space locks it. Tab locks the most dangerous target in view (SAMs,
+// then Hinds, then AA guns, tanks, APCs, bunkers, trucks, infantry; nearer first within a
+// kind), each further Tab steps down that list, Shift+Tab steps back. With Hellfire selected
+// the prompt and Tab skip soft targets (trucks, infantry) that a Hellfire is wasted on.
+// The TADS turret turns 120 degrees either side of the nose (30 up, 60 down), so the
 // lock holds through turns until the target dies, goes out of range or behind a hill.
+//
+// Stored targets: T stores the lock (or clears it again), up to 4, numbered 1 to 4; Shift+T
+// clears them all. A stored target is remembered where it was last seen, so it can be fired
+// at from behind cover.
 //
 // Weapons (4 / 5 / 6 / 7 select, Space fires):
 //   Sidewinder  air targets only (none on the ground side of the war).
@@ -12,8 +18,17 @@
 //               Easy flight lays them on a lock within 3 degrees of the nose. Realistic flight
 //               is as in the AH-64: the pylons tilt to set the range, but nothing moves them
 //               sideways, so the pilot turns the nose onto the steering cue (rocketCue).
-//   Hellfire    needs a lock, follows the current lock to impact (re-aim it by locking
-//               something else), arms after 250 m. Kills armour and bunkers, not soft targets.
+//   Hellfire    each missile goes for its own target: the lock if no Hellfire is on its way
+//               to it yet, else the next stored target that has none. Held Space ripples them
+//               off, one every 1.5 s (Easy) or 3 s (Realistic), until every target has one.
+//               Arms after 250 m. Kills armour and bunkers, not soft targets.
+//               Easy: fire and forget, the missile keeps its target to impact.
+//               Realistic: semi-active laser. Our laser is on the lock. A missile flies its
+//               loft towards where its target was last seen (the laser on that target keeps
+//               it updated); in its last 2.5 s the seeker homes on the laser spot it can see
+//               ahead, whatever unit it is on, and without one for over a second it goes
+//               straight on and misses. When a missile on the lock is done, the laser moves
+//               to the target of the next missile on its way, if it is in sight.
 //   Cannon      burst mode: 20 rounds per press. Auto fire: as long as the trigger is held.
 //               Slaved to the lock (up to 90 degrees off the nose), otherwise fires along the
 //               line of sight. Spreads with range and with angle off the nose. When the target
@@ -32,7 +47,7 @@ import { terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
-import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup } from './units';
+import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup, type UnitKind } from './units';
 import type { EnemyLine } from './mission';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
@@ -74,8 +89,14 @@ export interface Shell {
 
 export interface Missile {
   kind: 'rocket' | 'hellfire' | 'sidewinder';
-  /** Sidewinder: the air unit its seeker locked at launch. */
+  /** Sidewinder: the air unit its seeker locked at launch. Hellfire: the unit it was fired at, or whose laser spot it took. */
   target?: number;
+  /** Hellfire: where it is flying to, the target where last seen or lased. */
+  aim?: Vec3;
+  /** Realistic Hellfire: last time its seeker or the laser on its target updated the aim. */
+  spotAt?: number;
+  /** Realistic Hellfire: semi-active laser guidance, not fire and forget. */
+  laser?: boolean;
   p: Vec3;
   v: Vec3;
   life: number;
@@ -115,8 +136,18 @@ export interface CombatInput {
   toggleIrJam?: boolean;
   /** The cannon fires as long as the trigger is held, not in bursts of 20. */
   autoFire?: boolean;
-  /** Realistic flight: rockets get no help left or right, and the ZSU-23-4 fires long bursts. */
+  /** Realistic flight: rockets get no help left or right, the ZSU-23-4 fires long bursts and Hellfires ride the laser. */
   realistic?: boolean;
+  /** T: store the lock as a target (or clear it again). */
+  storeTarget?: boolean;
+  /** Shift+T: clear the stored targets. */
+  clearStored?: boolean;
+}
+
+/** A stored target and where TADS last saw it. */
+export interface StoredTarget {
+  id: number;
+  p: Vec3;
 }
 
 export interface Combat {
@@ -145,6 +176,12 @@ export interface Combat {
   lock: number | null;
   /** Unit under the crosshair that Space would lock, or null. */
   candidate: number | null;
+  /** Stored targets, 1 to 4 in order. */
+  stored: StoredTarget[];
+  /** Last Hellfire launch (for the ripple held Space fires). */
+  hellfireAt: number;
+  /** Realistic: a Hellfire on the lock is done, so the laser moves to the next one's target. */
+  handoff: boolean;
   /** Line of sight from the cockpit to each unit, refreshed a few units per step. */
   los: boolean[];
   losNext: number;
@@ -232,6 +269,18 @@ const HELLFIRE_ACCEL = 160;
 const HELLFIRE_TURN = 1.1; // rad/s
 const HELLFIRE_ARM = 250;
 const HELLFIRE_ARC = 35 * DEG;
+/** Held Space: seconds between Hellfires. Realistic leaves time to move the laser on. */
+const RIPPLE_EASY = 1.5;
+const RIPPLE_REALISTIC = 3;
+/** Realistic: the seeker must see a laser spot in the last seconds of flight... */
+const HELLFIRE_TERMINAL = 2.5;
+/** ...within this angle of where it is heading... */
+const HELLFIRE_SEEKER = 20 * DEG;
+/** ...and keeps flying to a spot it lost this long ago. */
+const HELLFIRE_GRACE = 1;
+const MAX_STORED = 4;
+/** Tab order: most dangerous first. */
+const TAB_PRIORITY: Record<UnitKind, number> = { sa9: 0, hind: 1, zsu: 2, s60: 2, tank: 3, bmp: 4, btr: 4, bunker: 5, vulcan: 5, truck: 6, infantry: 7 };
 /**
  * A Hellfire flies a lofted arc, as in the original: it leaves its rail angled out and up,
  * climbs, and curves down onto the target. It aims this far above the target per metre of
@@ -359,6 +408,9 @@ export function createCombat(world: World, seed: number): Combat {
     selected: 'cannon',
     lock: null,
     candidate: null,
+    stored: [],
+    hellfireAt: -99,
+    handoff: false,
     los: units.map(() => false),
     losNext: 0,
     gunQueue: 0,
@@ -512,9 +564,15 @@ export function visibleTargets(c: Combat, h: Heli, look: -1 | 0 | 1): number[] {
   return list.sort((a, b) => a.a - b.a).map((e) => e.id);
 }
 
-/** Target ids ordered by range, closest first. */
-function byRange(c: Combat, h: Heli, ids: number[]): number[] {
-  return [...ids].sort((a, b) => rangeTo(h, c.units[a]) - rangeTo(h, c.units[b]));
+/** Target ids in Tab order: most dangerous first, nearer first within a kind. */
+export function tabOrder(c: Combat, h: Heli, ids: number[]): number[] {
+  const key = (id: number) => TAB_PRIORITY[c.units[id].kind];
+  return [...ids].sort((a, b) => key(a) - key(b) || rangeTo(h, c.units[a]) - rangeTo(h, c.units[b]));
+}
+
+/** Worth locking with this weapon: a Hellfire is wasted on trucks and infantry. */
+export function suitsWeapon(w: Weapon, u: Unit): boolean {
+  return w !== 'hellfire' || UNIT_TYPES[u.kind].armor !== 'soft';
 }
 
 export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput, dt: number) {
@@ -547,12 +605,21 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     }
   }
 
+  keepStored(c);
+  if (input.select) c.selected = input.select;
+  // realistic: the laser moves on to the target of the next Hellfire on its way
+  if (input.realistic && optics < 2 && (c.handoff || c.lock === null)) {
+    const next = nextLaserTarget(c, h, world);
+    if (next !== null) c.lock = next;
+  }
+  c.handoff = false;
+
   // the TARGET prompt: the unlocked unit closest to the crosshair
   c.candidate = null;
   if (c.lock === null && optics < 2) {
     let best = PROMPT_ANGLE;
     for (const u of c.units) {
-      if (!u.alive || !u.enemy || !c.los[u.id]) continue;
+      if (!u.alive || !u.enemy || !c.los[u.id] || !suitsWeapon(c.selected, u)) continue;
       const d = sub(unitCentre(u), eye);
       if (len(d) > TADS_RANGE) continue;
       const a = viewAngles(ax, d);
@@ -565,22 +632,23 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
     }
   }
 
-  if (input.select) c.selected = input.select;
-
   const cycle = input.nextTarget || input.prevTarget;
   if (cycle && optics === 2) note(c, 'TADS FAILED');
   else if (cycle) {
-    const list = visibleTargets(c, h, input.look);
-    if (list.length === 0) note(c, 'NO TARGETS IN VIEW');
-    else if (c.lock === null || !list.includes(c.lock)) {
-      // first press: what you are pointing at (Shift+Tab: the farthest)
-      c.lock = input.prevTarget ? byRange(c, h, list)[list.length - 1] : list[0];
+    const all = visibleTargets(c, h, input.look);
+    const order = tabOrder(c, h, all.filter((id) => suitsWeapon(c.selected, c.units[id])));
+    if (all.length === 0) note(c, 'NO TARGETS IN VIEW');
+    else if (order.length === 0) note(c, 'NO HELLFIRE TARGETS');
+    else if (c.lock === null || !order.includes(c.lock)) {
+      // first press: the most dangerous (Shift+Tab: the least)
+      c.lock = input.prevTarget ? order[order.length - 1] : order[0];
     } else {
-      const order = byRange(c, h, list);
       const i = order.indexOf(c.lock);
       c.lock = order[(i + (input.prevTarget ? -1 : 1) + order.length) % order.length];
     }
   }
+  // after Tab, so Tab then T in one step stores the new lock
+  storeKeys(c, input);
 
   if (!input.fireHeld) c.fireBlocked = false;
   // the target the gun was firing at is gone: stop, don't swing forward and carry on
@@ -596,6 +664,9 @@ export function stepCombat(c: Combat, h: Heli, world: World, input: CombatInput,
       c.candidate = null;
       c.fireBlocked = true;
     } else fire(c, h, world, input.look, input.realistic);
+  } else if (input.fireHeld && !c.fireBlocked && c.selected === 'hellfire' && c.time - c.hellfireAt >= (input.realistic ? RIPPLE_REALISTIC : RIPPLE_EASY)) {
+    // held: ripple the next Hellfire onto the next target that has none on its way
+    if (!fireHellfire(c, h, input.look, !!input.realistic, true)) c.fireBlocked = true;
   } else if (input.autoFire && input.fireHeld && !c.fireBlocked && c.selected === 'cannon' && c.gunCooldown <= 0 && c.stores.cannon > 0) {
     fire(c, h, world, input.look, input.realistic);
   }
@@ -632,7 +703,7 @@ function ceaseFire(c: Combat) {
   c.gunCooldown = Math.min(c.gunCooldown, 1 / GUN_RATE);
 }
 
-function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRockets = false) {
+function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realistic = false) {
   const s = c.stores;
   const eye = eyePos(h);
   const nose = viewAxes(h, 0);
@@ -692,41 +763,137 @@ function fire(c: Combat, h: Heli, world: World, look: -1 | 0 | 1, realisticRocke
         const wing = c.damage.systems[side < 0 ? SYS.portWing : SYS.stbdWing];
         const p = add(add(eye, nose.right, side * 1.8), nose.up, -2);
         // the pods are harmonised on the aim point, drop allowed for
-        const aim = realisticRockets ? pylonSolution(c, h, world) : { at: sightPoint(c, h, world), v: [h.vx, h.vy, h.vz] as Vec3 };
+        const aim = realistic ? pylonSolution(c, h, world) : { at: sightPoint(c, h, world), v: [h.vx, h.vy, h.vz] as Vec3 };
         const dir = scatter(c.rand, aimFrom(p, aim.at, aim.v, ROCKET_SPEED, G * 0.3), nose, wing ? 0.025 : ROCKET_SPREAD);
         c.missiles.push({ kind: 'rocket', p, v: add([h.vx, h.vy, h.vz], dir, ROCKET_SPEED), life: ROCKET_LIFE, travelled: 0, trail: 0 });
       }
       c.events.push({ sound: 'rocket', p: eye });
       return;
     }
-    case 'hellfire': {
-      if (look !== 0) {
-        note(c, 'LOOK AHEAD TO FIRE');
-        return;
-      }
-      if (s.hellfire <= 0) {
-        note(c, 'NO HELLFIRES');
-        return;
-      }
-      if (c.lock === null) {
-        note(c, 'HELLFIRE NEEDS A LOCK');
-        return;
-      }
-      const a = viewAngles(nose, sub(unitCentre(c.units[c.lock]), eye));
-      if (Math.abs(a.h) > HELLFIRE_ARC) {
-        note(c, 'TARGET OUT OF ARC');
-        return;
-      }
-      s.hellfire--;
-      c.firedAt = c.time;
-      c.nextSide = -c.nextSide;
-      const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
-      const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
-      c.missiles.push({ kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0 });
-      c.events.push({ sound: 'hellfire', p: eye });
+    case 'hellfire':
+      fireHellfire(c, h, look, realistic, false);
       return;
+  }
+}
+
+/** Where a target is known to be: in sight, where it is; stored, where it was last seen. */
+function knownPos(c: Combat, id: number): Vec3 {
+  const st = c.stored.find((e) => e.id === id);
+  return id === c.lock || !st ? unitCentre(c.units[id]) : st.p;
+}
+
+/**
+ * The target for the next Hellfire: the lock, then the stored targets in order, the first in
+ * the arc that no Hellfire is on its way to. A fresh press may put a second one on the lock;
+ * the ripple of held Space does not. Returns null, with a note, when there is none.
+ */
+function hellfireTarget(c: Combat, h: Heli, ripple: boolean): number | null {
+  const nose = viewAxes(h, 0);
+  const eye = eyePos(h);
+  const engaged = new Set(c.missiles.filter((m) => m.kind === 'hellfire').map((m) => m.target));
+  const inArc = (id: number) => Math.abs(viewAngles(nose, sub(knownPos(c, id), eye)).h) <= HELLFIRE_ARC;
+  const ids = [...new Set([...(c.lock !== null ? [c.lock] : []), ...c.stored.map((e) => e.id)])].filter((id) => c.units[id].alive);
+  const free = ids.find((id) => !engaged.has(id) && inArc(id));
+  if (free !== undefined) return free;
+  if (!ripple && c.lock !== null && inArc(c.lock)) return c.lock;
+  if (!ripple) note(c, ids.length === 0 ? 'HELLFIRE NEEDS A LOCK' : 'TARGET OUT OF ARC');
+  return null;
+}
+
+/** Launch one Hellfire. False when none went (no target, none left, looking aside). */
+function fireHellfire(c: Combat, h: Heli, look: -1 | 0 | 1, realistic: boolean, ripple: boolean): boolean {
+  if (look !== 0) {
+    note(c, 'LOOK AHEAD TO FIRE');
+    return false;
+  }
+  if (c.stores.hellfire <= 0) {
+    if (!ripple) note(c, 'NO HELLFIRES');
+    return false;
+  }
+  const target = hellfireTarget(c, h, ripple);
+  if (target === null) return false;
+  const eye = eyePos(h);
+  const nose = viewAxes(h, 0);
+  c.stores.hellfire--;
+  c.firedAt = c.time;
+  c.hellfireAt = c.time;
+  c.nextSide = -c.nextSide;
+  const p = add(add(eye, nose.right, c.nextSide * 2.2), nose.up, -2);
+  const out = add(add(nose.fwd, nose.right, c.nextSide * Math.tan(HELLFIRE_KICK_OUT)), nose.up, Math.tan(HELLFIRE_KICK_UP));
+  c.missiles.push({
+    kind: 'hellfire', p, v: add([h.vx, h.vy, h.vz], norm(out), 60), life: 22, travelled: 0, trail: 0,
+    target, aim: knownPos(c, target), laser: realistic, spotAt: target === c.lock ? c.time : -99,
+  });
+  c.events.push({ sound: 'hellfire', p: eye });
+  const slot = c.stored.findIndex((e) => e.id === target);
+  if (slot >= 0) note(c, `HELLFIRE ON TARGET ${slot + 1}`);
+  return true;
+}
+
+/** Stored targets: the dead drop out, the ones in sight are seen where they are now. */
+function keepStored(c: Combat) {
+  c.stored = c.stored.filter((e) => c.units[e.id].alive);
+  for (const e of c.stored) if (c.los[e.id]) e.p = unitCentre(c.units[e.id]);
+}
+
+/** T stores the lock or clears it again; Shift+T clears them all. */
+function storeKeys(c: Combat, input: CombatInput) {
+  if (input.clearStored) {
+    c.stored = [];
+    note(c, 'STORED TARGETS CLEARED');
+  } else if (input.storeTarget) {
+    const i = c.lock !== null ? c.stored.findIndex((e) => e.id === c.lock) : -1;
+    if (c.lock === null) note(c, 'LOCK A TARGET TO STORE');
+    else if (i >= 0) {
+      c.stored.splice(i, 1);
+      note(c, `TARGET ${i + 1} CLEARED`);
+    } else if (c.stored.length >= MAX_STORED) note(c, 'STORE FULL');
+    else {
+      c.stored.push({ id: c.lock, p: unitCentre(c.units[c.lock]) });
+      note(c, `TARGET ${c.stored.length} STORED`);
     }
   }
+}
+
+/** Seconds a Hellfire still has to fly to its aim point. */
+function timeToGo(m: Missile): number {
+  if (!m.aim) return 0;
+  return Math.hypot(m.aim[0] - m.p[0], m.aim[2] - m.p[2]) / Math.max(len(m.v), HELLFIRE_SPEED * 0.5);
+}
+
+/** Realistic: the target of the laser-riding Hellfire due first that TADS can see, or null. */
+function nextLaserTarget(c: Combat, h: Heli, world: World): number | null {
+  const eye = eyePos(h);
+  const due = c.missiles.filter((m) => m.kind === 'hellfire' && m.laser && m.target !== undefined).sort((a, b) => timeToGo(a) - timeToGo(b));
+  for (const m of due) {
+    const u = c.units[m.target!];
+    const d = sub(unitCentre(u), eye);
+    if (u.alive && len(d) < TADS_RANGE && inGimbal(h, d) && lineOfSight(world, eye, unitCentre(u))) return u.id;
+  }
+  return null;
+}
+
+/** What the Hellfire readout shows: how many are flying, and the next one's time to impact. */
+export interface HellfireStatus {
+  inFlight: number;
+  /** Seconds to impact of the one due first. */
+  tgo: number;
+  /** Realistic: the one due first has no laser on its target. */
+  needsLaser: boolean;
+  /** Its stored target number (1 to 4), or 0. */
+  slot: number;
+}
+
+export function hellfireStatus(c: Combat): HellfireStatus | null {
+  const flying = c.missiles.filter((m) => m.kind === 'hellfire').sort((a, b) => timeToGo(a) - timeToGo(b));
+  if (flying.length === 0) return null;
+  const m = flying[0];
+  return {
+    inFlight: flying.length,
+    tgo: timeToGo(m),
+    needsLaser: !!m.laser && (c.lock === null || c.lock !== m.target),
+    slot: c.stored.findIndex((e) => e.id === m.target) + 1,
+  };
 }
 
 /** Angular spread of the burst at a given range; off-axis turret angles add to it (0..1 of the traverse). */
@@ -805,7 +972,7 @@ function stepMissiles(c: Combat, world: World, dt: number) {
   const keep: Missile[] = [];
   for (const m of c.missiles) {
     if (m.kind === 'rocket') m.v[1] -= G * 0.3 * dt;
-    else if (m.kind === 'hellfire') guideHellfire(c, m, dt);
+    else if (m.kind === 'hellfire') guideHellfire(c, m, world, dt);
     else guideSidewinder(c, m, dt);
     m.age = (m.age ?? 0) + dt;
     const p1 = add(m.p, m.v, dt);
@@ -826,12 +993,19 @@ function stepMissiles(c: Combat, world: World, dt: number) {
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
       explode(c, m, at, hit?.u ?? null);
+      laserDone(c, m);
       continue;
     }
     m.p = p1;
     if (m.life > 0) keep.push(m);
+    else laserDone(c, m);
   }
   c.missiles = keep;
+}
+
+/** A laser-riding Hellfire on the lock is done: the laser may move to the next one's target. */
+function laserDone(c: Combat, m: Missile) {
+  if (m.kind === 'hellfire' && m.laser && (c.lock === null || c.lock === m.target)) c.handoff = true;
 }
 
 /** Fire and forget: the seeker stays on the air unit it saw at launch. */
@@ -851,13 +1025,38 @@ function guideSidewinder(c: Combat, m: Missile, dt: number) {
   m.v = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
 }
 
-function guideHellfire(c: Combat, m: Missile, dt: number) {
+function guideHellfire(c: Combat, m: Missile, world: World, dt: number) {
   const speed = Math.min(HELLFIRE_SPEED, len(m.v) + HELLFIRE_ACCEL * dt);
   let dir = norm(m.v);
-  // follows whatever is locked now, so a new lock re-aims a missile in flight
-  const target = c.lock !== null ? c.units[c.lock] : null;
-  if (target && target.alive) {
-    const tc = unitCentre(target);
+  const own = m.target !== undefined ? c.units[m.target] : null;
+  let tc: Vec3 | null = null;
+  if (!m.laser) {
+    // fire and forget: it keeps its target, or flies to where it was if something else got it
+    if (own && own.alive) m.aim = unitCentre(own);
+    tc = m.aim ?? null;
+  } else {
+    const lased = c.lock !== null && c.units[c.lock].alive ? c.units[c.lock] : null;
+    const spot = lased ? unitCentre(lased) : null;
+    if (timeToGo(m) > HELLFIRE_TERMINAL) {
+      // the loft, to where its target was last seen; the laser on that target keeps it up to date
+      if (spot && lased!.id === m.target) {
+        m.aim = spot;
+        m.spotAt = c.time;
+      }
+      tc = m.aim ?? null;
+    } else {
+      // the seeker takes the laser spot it can see ahead, whatever it is on
+      const a = spot ? Math.acos(Math.max(-1, Math.min(1, dot(dir, norm(sub(spot, m.p)))))) : Infinity;
+      if (spot && a < HELLFIRE_SEEKER && lineOfSight(world, m.p, spot)) {
+        m.aim = spot;
+        m.spotAt = c.time;
+        m.target = lased!.id;
+      }
+      // no spot for a while: it goes straight on
+      tc = c.time - (m.spotAt ?? -99) <= HELLFIRE_GRACE ? (m.aim ?? null) : null;
+    }
+  }
+  if (tc) {
     const ground = Math.hypot(tc[0] - m.p[0], tc[2] - m.p[2]);
     const loft = Math.min(HELLFIRE_LOFT_MAX, ground * HELLFIRE_LOFT * Math.min(1, Math.max(0, (ground - 150) / 300)));
     // the seeker steers gently while the motor boosts, so the kick off the rail shows as a curve
@@ -900,6 +1099,7 @@ function damage(c: Combat, u: Unit, kind: Hit, f: number) {
     c.destroyedAt = c.time;
     note(c, 'TARGET DESTROYED');
   }
+  c.stored = c.stored.filter((e) => e.id !== u.id);
 }
 
 /**

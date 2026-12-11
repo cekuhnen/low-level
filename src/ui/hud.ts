@@ -194,9 +194,20 @@ function classicBox(g: Gfx, m: TargetMark, color: string) {
   g.frame(m.x - w, m.y - hgt, w * 2, hgt * 2, color, 0.8);
 }
 
+/** Stored target numbers beside where each was last seen, and the Hellfire readout. */
+function drawHellfireMarks(g: Gfx, s: CockpitState, cy: number, color: string) {
+  const t = s.targeting;
+  for (const m of t.stored) hudText(g, String(m.n), m.x + Math.max(4, m.r) + 2, m.y - Math.max(4, m.r) - 6, color, 'small');
+  if (t.hellfire && (!t.hellfireLase || Math.floor(s.clock * 4) % 2 === 0)) {
+    // right of the crosshair, clear of the heading scale and the notes
+    hudText(g, t.hellfire, W / 2 + 14, cy + 4, t.hellfireLase ? PROMPT : color, 'small');
+  }
+}
+
 function drawClassicTargeting(g: Gfx, s: CockpitState, cy: number) {
   const t = s.targeting;
   if (s.look === 0) drawClassicCross(g, W / 2, cy);
+  drawHellfireMarks(g, s, cy, CLASSIC_WHITE);
   for (const m of t.marks) g.polyline([[m.x, m.y - 2], [m.x + 2, m.y], [m.x, m.y + 2], [m.x - 2, m.y], [m.x, m.y - 2]], MARK, 0.6);
   if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, CLASSIC_WHITE, 'small', 'center');
   if (t.lock) classicBox(g, t.lock, CLASSIC_SHADES[t.accuracy]);
@@ -339,6 +350,7 @@ export function drawTargeting(g: Gfx, s: CockpitState, cy: number) {
     const k = 2;
     g.polyline([[m.x, m.y - k], [m.x + k, m.y], [m.x, m.y + k], [m.x - k, m.y], [m.x, m.y - k]], MARK, 0.6);
   }
+  drawHellfireMarks(g, s, cy, LOCK);
   // a lock the window doesn't show: say where to look
   if (t.locked && !t.lock) hudText(g, `LOCK ${t.lockBearing}`, W / 2, cy + 22, LOCK, 'small', 'center');
   if (t.lock) {
