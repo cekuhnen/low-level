@@ -108,7 +108,43 @@ const DESERT: Land = {
   rock: '#8a5a3c',
 };
 
-const LANDS: Record<RegionId, Land> = { europe: EUROPE, mideast: DESERT };
+/** Jungle: deep greens, bright flooded paddies, red-brown earth roads, thatch, a humid sky. */
+const JUNGLE: Land = {
+  sky: '#7aa4d4',
+  grass: '#3a8c30',
+  grassDark: '#2e7a28',
+  grassLight: '#4a9c38',
+  fieldA: '#78cc58',
+  fieldB: '#5cb84c',
+  fieldC: '#8cc8a0',
+  wheat: '#a8c850',
+  ploughed: '#7a6a40',
+  rape: '#6cc070',
+  furrowDark: '#4a8c6a',
+  furrowLight: '#9cd8a0',
+  hill: '#6a8c3c',
+  road: '#a0643c',
+  building: '#b89a6a',
+  wallWhite: '#c8ac7c',
+  roof: '#9a7a40',
+  roofRed: '#8a6a34',
+  olive: '#4a6a28',
+  forestFloor: '#1e5a22',
+  treeA: '#1a5a24',
+  treeB: '#24702c',
+  treeC: '#2e7a30',
+  forestMap: '#1a5a24',
+  band1: '#2e8030',
+  band2: '#2a7430',
+  band3: '#3a7034',
+  band4: '#4a6a38',
+  band5: '#5a6444',
+  band6: '#6a6a5a',
+  snow: '#7a7a6a',
+  rock: '#6a5040',
+};
+
+const LANDS: Record<RegionId, Land> = { europe: EUROPE, mideast: DESERT, seasia: JUNGLE };
 
 /** Repaint the land for a region. Build the world view after this; the maps follow at once. */
 export function applyRegionPalette(id: RegionId) {

@@ -5,7 +5,7 @@
 import { recordMission, recordTop, RANKS } from '../save/roster';
 import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, TOUR, type CareerChange, type Medal } from '../sim/career';
 import type { EnemyLine, TimeOfDay } from '../sim/mission';
-import { REGIONS } from '../sim/region';
+import { REGIONS, type RegionId } from '../sim/region';
 import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
 import { UNIT_TYPES, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
@@ -28,7 +28,7 @@ const RANK_TITLES = ['Sergeant', 'Warrant Officer', 'Second Lieutenant', 'First 
 
 export const DUTIES: { id: Duty; title: string; text: string; place: string; built: boolean }[] = [
   { id: 'training', title: 'Flight Training in the USA:', text: 'Learn to fly and fight against targets that shoot blanks.', place: 'the U.S.A.', built: true },
-  { id: 'seasia', title: '1st Cavalry in Southeast Asia:', text: 'Jungle ridges. The enemy is lightly armed but hard to find.', place: 'Southeast Asia', built: false },
+  { id: 'seasia', title: '1st Cavalry in Southeast Asia:', text: 'Jungle ridges and mist. The enemy is lightly armed but hard to find.', place: 'Southeast Asia', built: true },
   { id: 'camerica', title: '82nd Airborne in Central America:', text: 'Rough country. Guerrillas with better weapons.', place: 'Central America', built: false },
   { id: 'mideast', title: '101st Airborne in the Middle East:', text: 'Desert armor, modern flak and missiles, heat that cuts your lift.', place: 'the Middle East', built: true },
   { id: 'europe', title: '3rd Armored in Western Europe:', text: 'Hold the line against massed armor from the east.', place: 'Western Europe', built: true },
@@ -39,6 +39,9 @@ const STYLE_TEXT: Record<Style, { title: string; text: string }> = {
   volunteer: { title: 'Volunteer Missions', text: 'Step forward for harder targets, more risk and a chance at glory.' },
   hazardous: { title: 'Volunteer Hazardous Duty', text: 'For pilots who think survival is somebody else\'s problem.' },
 };
+
+/** Which region each campaign medal is for. */
+const CAMPAIGN_REGION: Partial<Record<Medal, RegionId>> = { ecm: 'europe', mecm: 'mideast', seacm: 'seasia' };
 
 const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 
@@ -148,7 +151,7 @@ export class DutyScreen extends Menu {
     const before = regionFor(s);
     const id = DUTIES[this.sel].id;
     s.training = id === 'training';
-    if (id === 'europe' || id === 'mideast') s.region = id;
+    if (id === 'europe' || id === 'mideast' || id === 'seasia') s.region = id;
     saveSettings(s);
     // a new country means a new sector
     if (regionFor(s) !== before) this.app.rebuildWorld();
@@ -485,7 +488,7 @@ export class CeremonyScreen extends Menu {
     const head = status === 'kia' ? `In memory of ${name}.` : status === 'mia' ? `For ${name}, missing in action.` : `Congratulations, ${name}.`;
     g.text(head, 10, 126, '#ffffff', 'body');
     const why = this.training ? 'Your performance in training was superior.'
-      : this.medal === 'ecm' || this.medal === 'mecm' ? `For a tour of duty in ${MEDALS[this.medal].name.includes('EUROPE') ? 'Western Europe' : 'the Middle East'},`
+      : this.medal === 'ecm' || this.medal === 'mecm' || this.medal === 'seacm' ? `For a tour of duty in ${REGIONS[CAMPAIGN_REGION[this.medal]!].place},`
       : this.medal === 'am' ? 'For meritorious achievement while in aerial flight,'
       : this.medal === 'ph' ? (status === 'kia' ? 'For wounds received in action that proved fatal,' : 'For wounds received in action against an armed enemy,')
       : this.medal === 'acm' ? 'For meritorious service in action against the enemy,'

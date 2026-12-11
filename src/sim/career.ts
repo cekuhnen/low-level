@@ -18,7 +18,7 @@
 
 import type { RegionId } from './region';
 
-export type Medal = 'nds' | 'acm' | 'bsm' | 'ss' | 'dsc' | 'moh' | 'ph' | 'am' | 'ecm' | 'mecm';
+export type Medal = 'nds' | 'acm' | 'bsm' | 'ss' | 'dsc' | 'moh' | 'ph' | 'am' | 'ecm' | 'mecm' | 'seacm';
 
 export const MEDALS: Record<Medal, { name: string; short: string }> = {
   nds: { name: 'NATIONAL DEFENSE SERVICE MEDAL', short: 'NDS' },
@@ -31,15 +31,16 @@ export const MEDALS: Record<Medal, { name: string; short: string }> = {
   am: { name: 'AIR MEDAL', short: 'AM' },
   ecm: { name: 'EUROPE CAMPAIGN MEDAL', short: 'ECM' },
   mecm: { name: 'MIDDLE EAST CAMPAIGN MEDAL', short: 'MECM' },
+  seacm: { name: 'SOUTHEAST ASIA CAMPAIGN MEDAL', short: 'SEACM' },
 };
 
 /** Successful missions in one region that make a tour. */
 export const TOUR = 5;
 /** The campaign medal for a first tour in each region. */
-export const CAMPAIGN: Record<RegionId, Medal> = { europe: 'ecm', mideast: 'mecm' };
+export const CAMPAIGN: Record<RegionId, Medal> = { europe: 'ecm', mideast: 'mecm', seasia: 'seacm' };
 
 /** Highest first, as worn. */
-export const MEDAL_ORDER: Medal[] = ['moh', 'dsc', 'ss', 'bsm', 'ph', 'am', 'acm', 'nds', 'mecm', 'ecm'];
+export const MEDAL_ORDER: Medal[] = ['moh', 'dsc', 'ss', 'bsm', 'ph', 'am', 'acm', 'nds', 'seacm', 'mecm', 'ecm'];
 
 /** Points in one mission for each heroism award, highest first. */
 export const HEROISM: [Medal, number][] = [['moh', 12000], ['dsc', 9000], ['ss', 6500], ['bsm', 4000], ['acm', 2500]];

@@ -12,7 +12,7 @@ import {
 import type { Mission } from '../sim/mission';
 import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
-import { THREATS, UNIT_TYPES, type UnitKind } from '../sim/units';
+import { threatOf, UNIT_TYPES, type UnitKind } from '../sim/units';
 import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
@@ -269,7 +269,7 @@ export class BriefingScreen extends Menu {
     for (const k of order) {
       const n = counts.get(k);
       if (!n) continue;
-      const t = THREATS[k];
+      const t = threatOf(k, m.line);
       const threat = k === 'hind' ? 'GUNS, HUNTS HELICOPTERS'
         : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
         : 'NO THREAT TO AIRCRAFT';

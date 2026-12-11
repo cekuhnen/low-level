@@ -1,15 +1,22 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { World } from './terrain';
 import { createCombat } from './combat';
 import { generateMission } from './mission';
 import { REGION, REGIONS, setRegion } from './region';
 import { nearStrip } from './scenery';
 import { generateWorld, IRRIGATED } from './terrain';
+import { inForest } from './heightfield';
+import { threatOf } from './units';
 
 describe('Middle East', () => {
+  let world: World;
+  let wet: World['rivers'];
+  beforeAll(() => {
+    setRegion('mideast');
+    world = generateWorld(1991, 'rugged');
+    wet = world.rivers.filter((r) => !r.dry);
+  });
   afterAll(() => setRegion('europe'));
-  setRegion('mideast');
-  const world = generateWorld(1991, 'rugged');
-  const wet = world.rivers.filter((r) => !r.dry);
 
   it('has one river with water and dry wadis', () => {
     expect(wet.length).toBe(1);
@@ -50,11 +57,55 @@ describe('Middle East', () => {
   });
 });
 
+describe('Southeast Asia', () => {
+  let world: World;
+  beforeAll(() => {
+    setRegion('seasia');
+    world = generateWorld(1966, 'rugged');
+  });
+  afterAll(() => setRegion('europe'));
+
+  it('is mostly jungle, with clearings for paddies and villages', () => {
+    const f = world.heights!;
+    const wooded = f.forest!.reduce((a, b) => a + b, 0) / f.forest!.length;
+    expect(wooded).toBeGreaterThan(0.35);
+    expect(world.rivers.every((r) => !r.dry)).toBe(true);
+    expect(world.fields.length).toBeGreaterThan(0);
+    for (const fl of world.fields) {
+      expect(nearStrip(world.rivers, fl.cx, fl.cz, IRRIGATED)).toBe(true);
+      expect(inForest(f, fl.cx, fl.cz)).toBe(false);
+    }
+    const houses = world.buildings.filter((b) => b.kind === 'house');
+    expect(houses.length).toBeGreaterThan(0);
+    for (const b of houses) expect(inForest(f, b.x, b.z)).toBe(false);
+  });
+
+  it('fields a light enemy without helicopters', () => {
+    const c = createCombat(world, 1966);
+    expect(c.units.some((u) => u.kind === 'hind')).toBe(false);
+    expect(c.units.some((u) => u.kind === 'tank')).toBe(false);
+    expect(c.units.filter((u) => u.kind === 'infantry' || u.kind === 'bunker').length).toBeGreaterThan(20);
+  });
+
+  it('aims the 3rd line\'s 57 mm guns by eye, the better lines\' by radar', () => {
+    expect(threatOf('s60', 3)?.track).toBe('optical');
+    expect(threatOf('s60', 1)?.track).toBe('radar');
+    expect(threatOf('zsu', 3)?.track).toBe('radar');
+  });
+
+  it('is misty or hazy on most real-weather days', () => {
+    const c = createCombat(world, 2);
+    const skies = Array.from({ length: 200 }, (_, i) => generateMission(i + 1, world, c.groups, 3, { weather: 'real' }).sky);
+    expect(skies.filter((s) => s === 'mist' || s === 'haze').length / skies.length).toBeGreaterThan(0.5);
+  });
+});
+
 describe('Western Europe', () => {
   it('keeps every river wet and its fields anywhere', () => {
     setRegion('europe');
     const world = generateWorld(1986, 'rugged');
     expect(world.rivers.every((r) => !r.dry)).toBe(true);
     expect(world.fields.length).toBeGreaterThan(30);
+    expect(threatOf('s60', 3)?.track).toBe('radar');
   });
 });

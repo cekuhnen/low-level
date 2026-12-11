@@ -142,6 +142,17 @@ function palmGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/**
+ * A broadleaf jungle crown in the same box: wide and lumpy, its base hidden in the canopy, so no
+ * trunk (it would never be seen, and the jungle has hundreds of thousands of trees).
+ */
+function canopyGeometry(): THREE.BufferGeometry {
+  const crown = new THREE.IcosahedronGeometry(1, 0);
+  crown.scale(1, 0.45, 1);
+  crown.translate(0, 0.55, 0);
+  return crown;
+}
+
 /** RUGGED woods: a dark floor laid over each wooded cell and flat-shaded cone trees on it. */
 function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const f = world.heights;
@@ -150,14 +161,17 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const floor: number[] = [];
   const trees: TreeAt[] = [];
   const colours = [PAL.treeA, PAL.treeB, PAL.treeC].map((c) => new THREE.Color(c));
+  // jungle canopy is closed: fewer, wider crowns cover more ground for far fewer triangles
+  const jungle = REGION.land === 'jungle';
+  const perCell = jungle ? 5 : TREES_PER_CELL;
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (let j = 0; j < f.n; j++) {
     for (let i = 0; i < f.n; i++) {
       if (!f.forest[j * f.n + i]) continue;
       const x1 = f.x0 + i * f.cell, z1 = f.z0 + j * f.cell, x2 = x1 + f.cell, z2 = z1 + f.cell;
       floor.push(x1, 0, z1, x1, 0, z2, x2, 0, z2, x1, 0, z1, x2, 0, z2, x2, 0, z1);
-      for (let k = 0; k < TREES_PER_CELL; k++) {
-        const r = 4.5 + rand() * 2.5;
+      for (let k = 0; k < perCell; k++) {
+        const r = jungle ? 9 + rand() * 5 : 4.5 + rand() * 2.5;
         const x = x1 + r + rand() * (f.cell - 2 * r), z = z1 + r + rand() * (f.cell - 2 * r);
         const hgt = TREE_H * (0.8 + rand() * 0.3);
         // sunk a little so a tree on a slope never floats
@@ -170,7 +184,8 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   if (!floor.length) return;
   ground.add(drapeGeometry(geometry(floor), world), PAL.forestFloor, -84);
   // one mesh per tile, so woods out of view are skipped
-  tiledInstances(scene, REGION.desert ? palmGeometry() : coneGeometry(), flirAware(lambert('#ffffff')), trees);
+  const shape = REGION.land === 'desert' ? palmGeometry() : REGION.land === 'jungle' ? canopyGeometry() : coneGeometry();
+  tiledInstances(scene, shape, flirAware(lambert('#ffffff')), trees);
 }
 
 export function addSceneryMeshes(scene: THREE.Scene, world: World, ground: GroundLayers) {

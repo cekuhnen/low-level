@@ -5,10 +5,17 @@
 // Middle East (ours, after the manual's outline): desert with dry wadis, one river with a green
 // irrigated belt along it, flat-roofed villages, armour and modern air defence, some Hinds,
 // hot days that cut what the helicopter can lift.
+//
+// Southeast Asia: jungle over the lowland and up the slopes, rice paddies along the rivers,
+// mist and haze most days. The enemy is light and hidden: infantry, bunkers and gun pits under
+// the trees, 23 and 57 mm guns (the 57s aimed by eye in the 3rd line), no helicopters.
 
+import type { EnemyLine } from './mission';
 import type { UnitKind } from './units';
 
-export type RegionId = 'europe' | 'mideast';
+export type RegionId = 'europe' | 'mideast' | 'seasia';
+/** What grows: farmland and woods, desert with a watered belt, or jungle with paddies. */
+export type Land = 'temperate' | 'desert' | 'jungle';
 
 export interface Theme {
   label: string;
@@ -24,8 +31,11 @@ export interface RegionInfo {
   unit: string;
   /** Temperature range by day, degrees F (night is 8 F cooler). */
   temp: [number, number];
-  /** Desert rules: dry wadis, fields and woods only along the river. */
-  desert: boolean;
+  land: Land;
+  /** Chance of each weather on a real-weather day: clear, hazy, mist, gusty (adding to 1). */
+  skies: [number, number, number, number];
+  /** Enemy lines whose 57 mm guns have no radar and aim by eye. */
+  opticalGuns: EnemyLine[];
   /** Enemy groups, cycled through to fill the sector. */
   themes: Theme[];
   /** Hinds per six groups. */
@@ -35,7 +45,7 @@ export interface RegionInfo {
 export const REGIONS: Record<RegionId, RegionInfo> = {
   europe: {
     id: 'europe', name: 'WESTERN EUROPE', place: 'Western Europe', unit: '3RD ARMORED DIVISION',
-    temp: [38, 78], desert: false, hinds: 2,
+    temp: [38, 78], land: 'temperate', hinds: 2, skies: [0.4, 0.25, 0.15, 0.2], opticalGuns: [],
     themes: [
       { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'bmp'] },
       { label: 'AIR DEFENSE', kinds: ['zsu', 's60', 'sa9', 'truck', 'btr'] },
@@ -47,7 +57,7 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
   },
   mideast: {
     id: 'mideast', name: 'MIDDLE EAST', place: 'the Middle East', unit: '101ST AIRBORNE DIVISION',
-    temp: [70, 108], desert: true, hinds: 1,
+    temp: [70, 108], land: 'desert', hinds: 1, skies: [0.55, 0.25, 0.05, 0.15], opticalGuns: [],
     // armour in the open, with its air defence riding along
     themes: [
       { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'zsu'] },
@@ -56,6 +66,19 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
       { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'zsu', 'btr'] },
       { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'btr', 's60'] },
       { label: 'INFANTRY', kinds: ['infantry', 'bunker', 'bmp', 'truck', 'zsu'] },
+    ],
+  },
+  seasia: {
+    id: 'seasia', name: 'SOUTHEAST ASIA', place: 'Southeast Asia', unit: '1ST CAVALRY DIVISION',
+    temp: [78, 96], land: 'jungle', hinds: 0, skies: [0.25, 0.3, 0.35, 0.1], opticalGuns: [3],
+    // camps and positions, not columns of armour
+    themes: [
+      { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'infantry', 'bunker', 'truck'] },
+      { label: 'AIR DEFENSE', kinds: ['s60', 's60', 'zsu', 'infantry', 'truck'] },
+      { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'bunker', 'infantry', 's60'] },
+      { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'infantry', 'zsu'] },
+      { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'bunker', 'btr', 's60'] },
+      { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'infantry', 'zsu'] },
     ],
   },
 };

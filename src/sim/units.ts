@@ -2,6 +2,7 @@
 // Placement is seeded, so the same seed always gives the same targets.
 
 import { REGION } from './region';
+import type { EnemyLine } from './mission';
 import { HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
@@ -70,6 +71,14 @@ export const THREATS: Partial<Record<UnitKind, Threat>> = {
   // ours: fires only on a helicopter that failed the countersign
   vulcan: { weapon: 'gun', track: 'radar', range: 2200, trackTime: 4, reload: 2, ammo: Infinity },
 };
+
+const OPTICAL_S60: Threat = { ...THREATS.s60!, track: 'optical' };
+
+/** A unit's weapon as fielded in the current region and enemy line (some 57s have no radar). */
+export function threatOf(kind: UnitKind, line: EnemyLine): Threat | undefined {
+  if (kind === 's60' && REGION.opticalGuns.includes(line)) return OPTICAL_S60;
+  return THREATS[kind];
+}
 
 /** Flight state of an air unit. */
 export interface AirState {

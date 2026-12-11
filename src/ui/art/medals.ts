@@ -22,6 +22,8 @@ export const RIBBONS: Record<Medal, Stripes> = {
   am: [[UB, 4], [OR, 2], [UB, 8], [OR, 2], [UB, 4]],
   // our own campaign ribbons: Europe in green, white and blue; the Middle East on sand
   ecm: [[G, 5], [WH, 1], [B, 4], [WH, 1], [G, 5]],
+  // yellow with green edges and three red stripes, after the public Vietnam-era design
+  seacm: [[G, 3], [Y, 5], [R, 1], [Y, 1], [R, 1], [Y, 1], [R, 1], [Y, 5], [G, 3]],
   mecm: [[SAND, 6], [G, 1], [WH, 1], [K, 1], [R, 1], [SAND, 2], [R, 1], [K, 1], [WH, 1], [G, 1], [SAND, 6]],
 };
 
@@ -106,6 +108,10 @@ export function drawMedal(g: Gfx, b: Box, m: Medal) {
       g.circle(cx, cy, r, BRONZE, '#805020', 0.8);
       g.rect(cx - r * 0.06, cy - r * 0.3, r * 0.12, r * 0.9, BRONZE_HI); // a palm
       g.poly([[cx - r * 0.6, cy - r * 0.1], [cx, cy - r * 0.6], [cx + r * 0.6, cy - r * 0.1], [cx, cy - r * 0.35]], BRONZE_HI);
+      break;
+    case 'seacm':
+      g.circle(cx, cy, r, BRONZE, '#805020', 0.8);
+      g.poly([[cx - r * 0.6, cy + r * 0.35], [cx - r * 0.1, cy - r * 0.5], [cx + r * 0.15, cy - r * 0.1], [cx + r * 0.35, cy - r * 0.35], [cx + r * 0.6, cy + r * 0.35]], BRONZE_HI); // ridges
       break;
     case 'ph':
       g.poly([[cx, cy + r * 0.8], [cx - r, cy - r * 0.1], [cx - r * 0.6, cy - r * 0.7], [cx, cy - r * 0.3], [cx + r * 0.6, cy - r * 0.7], [cx + r, cy - r * 0.1]], P);

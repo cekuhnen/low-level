@@ -294,18 +294,26 @@ export function limitGrade(pts: [number, number][], v: number[], grade: number):
  * Woods on the lowland and the lower slopes, in patches a few hundred metres to a couple of
  * kilometres across, kept off steep ground and clear of rivers, roads and bases.
  */
-export function buildForest(f: Heightfield, seed: number, clear: Clearance): Uint8Array {
+/** How thick the woods grow: noise cut-off (lower is denser), steepest slope, highest rise (m). */
+export interface ForestCover {
+  cover: number;
+  slope: number;
+  rise: number;
+}
+export const TEMPERATE_WOODS: ForestCover = { cover: 0.64, slope: 0.5, rise: 220 };
+
+export function buildForest(f: Heightfield, seed: number, clear: Clearance, woods: ForestCover = TEMPERATE_WOODS): Uint8Array {
   const out = new Uint8Array(f.n * f.n);
   const wood = valueNoise(seed * 37 + 4);
   for (let j = 0; j < f.n; j++) {
     for (let i = 0; i < f.n; i++) {
       const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
       const r = fieldValue(f, f.rise, x, z);
-      if (r > 220) continue;
+      if (r > woods.rise) continue;
       const s = sampleField(f, x, z);
-      if (Math.hypot(s.gx, s.gz) > 0.5) continue;
+      if (Math.hypot(s.gx, s.gz) > woods.slope) continue;
       // thinner up the slopes
-      if (fbm(wood, x / 1300, z / 1300, 3) < 0.64 + r / 1500) continue;
+      if (fbm(wood, x / 1300, z / 1300, 3) < woods.cover + r / 1500) continue;
       if (clearanceMask(clear, x, z) < 1) continue;
       out[j * f.n + i] = 1;
     }

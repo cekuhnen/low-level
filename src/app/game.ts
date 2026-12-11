@@ -8,7 +8,7 @@ import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
 import {
   createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
-import { THREATS, UNIT_TYPES } from '../sim/units';
+import { threatOf, UNIT_TYPES } from '../sim/units';
 import { MFD_SCREEN, MFD_TITLE } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
@@ -202,6 +202,7 @@ export class Game {
     this.combat = createCombat(this.world, this.mission.seed);
     this.combat.stores = storesFor(this.loadout);
     this.combat.skill = SKILL[this.mission.line];
+    this.combat.line = this.mission.line;
     this.combat.night = this.night;
     this.combat.airSight = SKIES[this.mission.sky].sight;
     this.hover = null;
@@ -729,7 +730,7 @@ export class Game {
     let radar = false;
     let ir = missile;
     c.units.forEach((u, i) => {
-      const t = THREATS[u.kind];
+      const t = threatOf(u.kind, this.mission.line);
       if (!u.alive || u.post || !t || !c.threats[i].seen || c.threats[i].track <= 0) return;
       if (t.track === 'radar') radar = true;
       if (t.weapon === 'sam') ir = true;

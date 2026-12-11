@@ -10,7 +10,7 @@
 import { REGION } from './region';
 import { DEG, clamp, rng } from './math';
 import { addScenery, nearStrip, type Scenery } from './scenery';
-import { buildForest, buildRugged, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+import { buildForest, buildRugged, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 /** Height of the forest canopy above the ground, metres. */
 export const TREE_H = 14;
@@ -397,7 +397,7 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
   }
 
   // desert: only the first river carries water; the rest are dry wadis
-  if (REGION.desert) rivers.forEach((r, i) => (r.dry = i > 0));
+  if ((REGION.land === 'desert')) rivers.forEach((r, i) => (r.dry = i > 0));
   const wet = rivers.filter((r) => !r.dry);
 
   // RUGGED: the same rivers, roads and bases, but mountain ranges on a height grid instead of
@@ -431,12 +431,13 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     for (const b of bases) levelSpot(f, b.x, b.z, Math.hypot(b.w, b.l) / 2 + 40, 260, fieldHeight(f, b.x, b.z));
     updateRise(f);
     // woods, clear of the rivers, roads and bases
+    // jungle: thick, and up the mountainsides too
     f.forest = buildForest(f, seed, {
       strips: [...rivers, ...roads].map((r) => ({ pts: r.pts, flat: r.width / 2 + 75, ramp: 1 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 400 : 650, ramp: 1 })),
-    });
+    }, REGION.land === 'jungle' ? JUNGLE : undefined);
     // desert: no woods, only palm groves along the river
-    if (REGION.desert) f.forest = palmGroves(f, seed, wet, roads, bases);
+    if ((REGION.land === 'desert')) f.forest = palmGroves(f, seed, wet, roads, bases);
   }
 
   // enough of a world for onLowland before the rest exists
@@ -449,8 +450,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
     const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
     if (heights && fieldCorners(f).some(([x, z]) => !onLowland(relief, x, z))) continue;
-    // desert: fields only where the river waters them
-    if (REGION.desert && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
+    // desert and jungle: fields (paddies in the jungle) only where a river waters them
+    if (REGION.land !== 'temperate' && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
     fields.push(f);
   }
 
@@ -469,6 +470,12 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     }
   }
   world.scenery = addScenery(world);
+  // jungle: clearings for the paddies, crops and villages
+  if (REGION.land === 'jungle' && heights?.forest) {
+    for (const fl of fields) clearForest(heights, fl.cx, fl.cz, Math.max(fl.w, fl.l) / 2 + 30);
+    for (const p of world.scenery.parcels) clearForest(heights, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, 90);
+    for (const b of buildings) clearForest(heights, b.x, b.z, 40);
+  }
   // RUGGED: every building stands at the lowest ground under its walls
   if (heights) {
     for (const b of buildings) {
@@ -501,6 +508,20 @@ function palmGroves(f: Heightfield, seed: number, wet: Strip[], roads: Strip[], 
     }
   }
   return out;
+}
+
+/** Jungle cover: thick on the lowland, still dense up the slopes. */
+const JUNGLE: ForestCover = { cover: 0.4, slope: 0.95, rise: 520 };
+
+/** Cut a round clearing into the woods. */
+function clearForest(f: Heightfield, x: number, z: number, r: number) {
+  const i0 = Math.max(0, Math.floor((x - r - f.x0) / f.cell)), i1 = Math.min(f.n - 1, Math.floor((x + r - f.x0) / f.cell));
+  const j0 = Math.max(0, Math.floor((z - r - f.z0) / f.cell)), j1 = Math.min(f.n - 1, Math.floor((z + r - f.z0) / f.cell));
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      if (Math.hypot(f.x0 + (i + 0.5) * f.cell - x, f.z0 + (j + 0.5) * f.cell - z) < r + f.cell / 2) f.forest![j * f.n + i] = 0;
+    }
+  }
 }
 
 /** A field's corners and centre, for checking it lies on level ground. */

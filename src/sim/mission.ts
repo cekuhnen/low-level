@@ -103,7 +103,9 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   let kind: Sky = 'clear';
   if (opts.weather === 'real') {
     const r = skyRand();
-    kind = r < 0.4 ? 'clear' : r < 0.65 ? 'haze' : r < 0.8 ? 'mist' : 'gusty';
+    // the region's odds: Europe 40% clear, the desert mostly clear, the jungle mostly misty
+    const [c, h, m] = REGION.skies;
+    kind = r < c ? 'clear' : r < c + h ? 'haze' : r < c + h + m ? 'mist' : 'gusty';
   }
   // drawn in the same order as before the weather existed, so old seeds give the same orders
   const orderNo = `86-${String(100 + Math.floor(rand() * 900))}`;

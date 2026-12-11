@@ -168,8 +168,8 @@ export function addScenery(world: World): Scenery {
     scenery.parcels = scenery.parcels.filter(open);
     scenery.rows = scenery.rows.filter(open);
   }
-  // desert: crops only on the watered land along the river
-  if (REGION.desert) {
+  // desert and jungle: crops only on the watered land along the rivers
+  if (REGION.land !== 'temperate') {
     const wet = world.rivers.filter((r) => !r.dry);
     const watered = (p: Patch) => nearStrip(wet, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, IRRIGATED);
     scenery.parcels = scenery.parcels.filter(watered);

@@ -30,7 +30,7 @@ import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, KT } from './math';
 import { inTreeCover, terrainHeight, type World } from './terrain';
-import { THREATS, UNIT_TYPES, type Seeker, type Unit } from './units';
+import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
 
 /**
@@ -229,7 +229,7 @@ export function stepEnemies(c: Combat, h: Heli, world: World, dt: number, realis
       stepPost(c, h, u, st, hc, range, alive, dt);
       continue;
     }
-    const t = THREATS[u.kind];
+    const t = threatOf(u.kind, c.line);
     if (!t || !u.alive) continue;
     // our own guns hold fire unless their base was given the wrong countersign
     if (!u.enemy && !(u.base !== undefined && c.hostileBases.includes(u.base))) {

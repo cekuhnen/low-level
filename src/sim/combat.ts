@@ -32,7 +32,8 @@ import { terrainHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
-import { placeUnits, THREATS, UNIT_TYPES, type Armor, type Unit, type UnitGroup } from './units';
+import { placeUnits, THREATS, threatOf, UNIT_TYPES, type Armor, type Unit, type UnitGroup } from './units';
+import type { EnemyLine } from './mission';
 
 export type Weapon = 'sidewinder' | 'rockets' | 'hellfire' | 'cannon';
 
@@ -123,6 +124,8 @@ export interface Combat {
   groups: UnitGroup[];
   /** How good the enemy crews are (enemy line). */
   skill: Skill;
+  /** The enemy line, for weapons that differ by line (threatOf). */
+  line: EnemyLine;
   /** A night mission: enemy eyes reach well under half as far. */
   night: boolean;
   /** Haze or mist on the day: enemy eyes reach this fraction as far. */
@@ -343,6 +346,7 @@ export function createCombat(world: World, seed: number): Combat {
     units,
     groups,
     skill: BASE_SKILL,
+    line: 3,
     night: false,
     airSight: 1,
     wounds: 0,
@@ -946,7 +950,7 @@ function countermeasures(c: Combat, h: Heli, input: CombatInput) {
         c.chaffUntil = c.time + 10 + c.rand() * 10;
         // radar trackers lose you and must start again
         c.units.forEach((u, i) => {
-          if (THREATS[u.kind]?.track === 'radar') c.threats[i].track = 0;
+          if (threatOf(u.kind, c.line)?.track === 'radar') c.threats[i].track = 0;
         });
         for (let k = 0; k < 3; k++) c.blasts.push({ kind: 'chaff', p: add(at, [(c.rand() - 0.5) * 12, -2 - k * 2, (c.rand() - 0.5) * 12]), age: 0, life: BLAST_LIFE.chaff });
         c.events.push({ sound: 'decoy', p: at });
