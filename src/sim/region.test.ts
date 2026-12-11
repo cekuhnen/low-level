@@ -4,7 +4,7 @@ import { createCombat } from './combat';
 import { generateMission } from './mission';
 import { REGION, REGIONS, setRegion } from './region';
 import { nearStrip } from './scenery';
-import { generateWorld, IRRIGATED } from './terrain';
+import { forestAt, generateWorld, groundAt, IRRIGATED, terrainHeight } from './terrain';
 import { inForest } from './heightfield';
 import { threatOf } from './units';
 
@@ -131,6 +131,42 @@ describe('Central America', () => {
     const c = createCombat(world, 1983);
     expect(c.units.some((u) => u.kind === 'tank')).toBe(false);
     expect(c.units.filter((u) => u.kind === 'infantry').length).toBeGreaterThan(20);
+  });
+});
+
+describe('woods on the CLASSIC look', () => {
+  afterAll(() => setRegion('europe'));
+
+  it('grows jungle and highland forest on the flat, clear of villages, fields, rivers and bases', () => {
+    for (const [id, seed] of [['seasia', 1966], ['camerica', 1983]] as const) {
+      setRegion(id);
+      const world = generateWorld(seed, 'classic');
+      const f = world.woods!;
+      const share = f.forest!.reduce((a, b) => a + b, 0) / f.forest!.length;
+      expect(share).toBeGreaterThan(0.25);
+      for (let j = 0; j < f.n; j += 3) {
+        for (let i = 0; i < f.n; i += 3) {
+          if (!f.forest![j * f.n + i]) continue;
+          const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
+          expect(terrainHeight(world, x, z)).toBe(0);
+          expect(nearStrip(world.rivers, x, z, 70)).toBe(false);
+        }
+      }
+      for (const b of world.buildings) expect(forestAt(world, b.x, b.z)).toBe(false);
+      for (const fl of world.fields) expect(forestAt(world, fl.cx, fl.cz)).toBe(false);
+      for (const b of world.bases) expect(forestAt(world, b.x, b.z)).toBe(false);
+      // the canopy is solid, as on RUGGED
+      const k = f.forest!.indexOf(1);
+      const g = groundAt(world, f.x0 + ((k % f.n) + 0.5) * f.cell, f.z0 + (Math.floor(k / f.n) + 0.5) * f.cell);
+      expect(g.trees).toBe(true);
+    }
+  });
+
+  it('leaves Europe and the Middle East as plain as before', () => {
+    for (const [id, seed] of [['europe', 1986], ['mideast', 1991]] as const) {
+      setRegion(id);
+      expect(generateWorld(seed, 'classic').woods ?? null).toBeNull();
+    }
   });
 });
 

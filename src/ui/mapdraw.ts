@@ -1,6 +1,6 @@
 // Map drawing shared by the small cockpit screen and the full sector map.
 import { PAL } from '../render/palette';
-import type { World } from '../sim/terrain';
+import { woodsOf, type World } from '../sim/terrain';
 import type { Unit, UnitKind } from '../sim/units';
 import type { Gfx } from './gfx';
 
@@ -47,9 +47,9 @@ const forestCache = new WeakMap<World, ReliefRun[]>();
 function forestRuns(world: World): ReliefRun[] {
   const cached = forestCache.get(world);
   if (cached) return cached;
-  const f = world.heights!;
+  const f = woodsOf(world);
   const runs: ReliefRun[] = [];
-  if (f.forest) {
+  if (f?.forest) {
     for (let j = 0; j < f.n; j++) {
       let start = -1;
       for (let i = 0; i <= f.n; i++) {
@@ -131,6 +131,12 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
     for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), r.dry ? PAL.wadiMap : PAL.river, lw * 1.3);
     for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
     if (world.heights) drawRelief(g, world, v, quiet);
+    else if (world.woods) {
+      // CLASSIC jungle and highland forest
+      if (quiet) g.ctx.globalAlpha = 0.7;
+      drawRuns(g, v, forestRuns(world), () => PAL.forestMap);
+      g.ctx.globalAlpha = 1;
+    }
     for (const hill of world.hills) {
       const pts = hill.verts.map(([x, z]) => toScreen(v, x, z));
       g.poly(pts, PAL.hill);

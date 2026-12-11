@@ -5,7 +5,7 @@ import { REGION } from '../sim/region';
 import * as THREE from 'three';
 import { PAL } from './palette';
 import type { Patch } from '../sim/scenery';
-import { TREE_H, terrainHeight, type Building, type World } from '../sim/terrain';
+import { TREE_H, terrainHeight, woodsOf, type Building, type World } from '../sim/terrain';
 import { rng } from '../sim/math';
 import { drapeGeometry } from './drape';
 import { flirAware, tiledInstances, type GroundLayers, type TreeAt } from './tiles';
@@ -153,9 +153,12 @@ function canopyGeometry(): THREE.BufferGeometry {
   return crown;
 }
 
-/** RUGGED woods: a dark floor laid over each wooded cell and flat-shaded cone trees on it. */
+/**
+ * Woods: a dark floor laid over each wooded cell and flat-shaded trees on it. On RUGGED in every
+ * region; on CLASSIC in the jungle and highland regions.
+ */
 function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
-  const f = world.heights;
+  const f = woodsOf(world);
   if (!f?.forest) return;
   const rand = rng(world.seed * 61 + 5);
   const floor: number[] = [];

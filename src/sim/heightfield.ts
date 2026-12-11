@@ -320,8 +320,32 @@ export function buildForest(f: Heightfield, seed: number, clear: Clearance, wood
   return out;
 }
 
+/** Woodland as square cells: the height grid on RUGGED, a grid of its own on CLASSIC. */
+export type WoodGrid = Pick<Heightfield, 'x0' | 'z0' | 'cell' | 'n' | 'forest'>;
+
+/**
+ * CLASSIC woods (jungle and highland regions only): the same kind of noise as on RUGGED, laid on
+ * a plain grid over the sector. `open` says where trees may stand (off the hills, clear of
+ * rivers, roads and bases).
+ */
+export function buildClassicWoods(seed: number, size: number, cover: number, open: (x: number, z: number) => boolean): WoodGrid {
+  const cell = RUGGED_CELL;
+  const n = Math.ceil(size / cell);
+  const x0 = -(n * cell) / 2, z0 = x0;
+  const forest = new Uint8Array(n * n);
+  const wood = valueNoise(seed * 37 + 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = x0 + (i + 0.5) * cell, z = z0 + (j + 0.5) * cell;
+      if (fbm(wood, x / 1300, z / 1300, 3) < cover || !open(x, z)) continue;
+      forest[j * n + i] = 1;
+    }
+  }
+  return { x0, z0, cell, n, forest };
+}
+
 /** Is (x, z) in a wooded cell? */
-export function inForest(f: Heightfield, x: number, z: number): boolean {
+export function inForest(f: WoodGrid, x: number, z: number): boolean {
   if (!f.forest) return false;
   const i = Math.floor((x - f.x0) / f.cell), j = Math.floor((z - f.z0) / f.cell);
   if (i < 0 || j < 0 || i >= f.n || j >= f.n) return false;

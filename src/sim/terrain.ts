@@ -10,7 +10,7 @@
 import { REGION } from './region';
 import { DEG, clamp, rng } from './math';
 import { addScenery, nearStrip, type Scenery } from './scenery';
-import { buildForest, buildRugged, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
+import { buildClassicWoods, buildForest, buildRugged, type WoodGrid, type ForestCover, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 /** Height of the forest canopy above the ground, metres. */
 export const TREE_H = 14;
@@ -105,6 +105,13 @@ export interface World {
   scenery: Scenery;
   /** RUGGED: the mountain height grid. Null for CLASSIC, where the hills are the relief. */
   heights?: Heightfield | null;
+  /** CLASSIC woods, in the jungle and highland regions; RUGGED keeps its woods on `heights`. */
+  woods?: WoodGrid | null;
+}
+
+/** The world's woodland, on either terrain, or null where there is none. */
+export function woodsOf(world: World): WoodGrid | null {
+  return world.heights?.forest ? world.heights : world.woods ?? null;
 }
 
 export interface Ground {
@@ -216,6 +223,9 @@ export function groundAt(world: World, x: number, z: number): Ground {
     h = s.h;
     slope = Math.atan(Math.hypot(s.gx, s.gz));
     if (inForest(world.heights, x, z)) return { h: h + TREE_H, slope: 0, trees: true };
+  } else if (world.woods && inForest(world.woods, x, z)) {
+    // CLASSIC woods stand only on the flat, off the hills
+    return { h: TREE_H, slope: 0, trees: true };
   }
   const list = world.grid.get(bucketKey(Math.floor(x / BUCKET), Math.floor(z / BUCKET)));
   if (list) {
@@ -244,14 +254,15 @@ export function groundAt(world: World, x: number, z: number): Ground {
  */
 export function onLowland(world: World, x: number, z: number): boolean {
   const f = world.heights;
-  if (!f) return terrainHeight(world, x, z) <= 0;
+  if (!f) return terrainHeight(world, x, z) <= 0 && !(world.woods && inForest(world.woods, x, z));
   const s = sampleField(f, x, z);
   return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !inForest(f, x, z);
 }
 
-/** Is (x, z) in woodland? Never on CLASSIC. */
+/** Is (x, z) in woodland? On CLASSIC only in the jungle and highland regions. */
 export function forestAt(world: World, x: number, z: number): boolean {
-  return !!world.heights && inForest(world.heights, x, z);
+  const w = woodsOf(world);
+  return !!w && inForest(w, x, z);
 }
 
 /**
@@ -259,8 +270,8 @@ export function forestAt(world: World, x: number, z: number): boolean {
  * Enemy eyes find you at half the range there.
  */
 export function inTreeCover(world: World, x: number, y: number, z: number): boolean {
-  const f = world.heights;
-  if (!f?.forest) return false;
+  const f = woodsOf(world);
+  if (!f) return false;
   if (y - terrainHeight(world, x, z) > TREE_H + 15) return false;
   return [[0, 0], [70, 0], [-70, 0], [0, 70], [0, -70]].some(([dx, dz]) => inForest(f, x + dx, z + dz));
 }
@@ -469,12 +480,23 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
       buildings.push({ x, z, w: 10 + rand() * 8, l: 8 + rand() * 6, h: 5 + rand() * 3, rot: rand() * Math.PI, kind: 'house', friendly: true });
     }
   }
+  // CLASSIC jungle and highland forest: on the flat between the hills, clear of the rivers,
+  // roads and bases (own noise stream, so nothing else in the world moves)
+  const wooded = REGION.land === 'jungle' || REGION.land === 'highland';
+  if (wooded && !heights) {
+    const strips = [...rivers, ...roads];
+    world.woods = buildClassicWoods(seed, SECTOR, REGION.land === 'jungle' ? JUNGLE.cover : HIGHLAND.cover, (x, z) =>
+      [[0, 0], [60, 60], [-60, 60], [60, -60], [-60, -60]].every(([dx, dz]) => terrainHeight(world, x + dx, z + dz) <= 0) &&
+      !nearStrip(strips, x, z, 75) &&
+      !bases.some((b) => Math.hypot(x - b.x, z - b.z) < (b.forward ? 400 : 650)));
+  }
   world.scenery = addScenery(world);
   // jungle: clearings for the paddies, crops and villages
-  if ((REGION.land === 'jungle' || REGION.land === 'highland') && heights?.forest) {
-    for (const fl of fields) clearForest(heights, fl.cx, fl.cz, Math.max(fl.w, fl.l) / 2 + 30);
-    for (const p of world.scenery.parcels) clearForest(heights, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, 90);
-    for (const b of buildings) clearForest(heights, b.x, b.z, 40);
+  const woods = woodsOf(world);
+  if (wooded && woods) {
+    for (const fl of fields) clearForest(woods, fl.cx, fl.cz, Math.max(fl.w, fl.l) / 2 + 30);
+    for (const p of world.scenery.parcels) clearForest(woods, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, 90);
+    for (const b of buildings) clearForest(woods, b.x, b.z, 40);
   }
   // RUGGED: every building stands at the lowest ground under its walls
   if (heights) {
@@ -516,7 +538,7 @@ const JUNGLE: ForestCover = { cover: 0.4, slope: 0.95, rise: 520 };
 const HIGHLAND: ForestCover = { cover: 0.5, slope: 0.85, rise: 480 };
 
 /** Cut a round clearing into the woods. */
-function clearForest(f: Heightfield, x: number, z: number, r: number) {
+function clearForest(f: WoodGrid, x: number, z: number, r: number) {
   const i0 = Math.max(0, Math.floor((x - r - f.x0) / f.cell)), i1 = Math.min(f.n - 1, Math.floor((x + r - f.x0) / f.cell));
   const j0 = Math.max(0, Math.floor((z - r - f.z0) / f.cell)), j1 = Math.min(f.n - 1, Math.floor((z + r - f.z0) / f.cell));
   for (let j = j0; j <= j1; j++) {
