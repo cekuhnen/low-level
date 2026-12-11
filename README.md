@@ -46,6 +46,8 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | V / O | Sound / retro pixel look |
 | P or Esc | Pause: the keys, and S for the next page (flying, combat, spotters) |
 
+**Sidestep.** In Realistic flight, bank left or right from a hover and the helicopter slides sideways while the nose stays put. Use it to peek out around a hilltop, fire, and slip back into cover. Level the cyclic and bank briefly the other way to stop the slide. In Easy flight, left and right always make a banked turn.
+
 ## Spotters
 
 Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.

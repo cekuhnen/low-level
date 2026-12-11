@@ -63,6 +63,7 @@ const KEY_PAGES: { title: string; keys: [string, string][] }[] = [
     ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
     ['G', 'SPOTTER: LASE / LASER OFF'],
     ['J', 'SCOUT: GO FORWARD / MOVE'],
+    ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
 ];
 /** Pages in all: the key pages and the spotters page. */
