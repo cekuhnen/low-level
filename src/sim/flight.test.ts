@@ -213,6 +213,22 @@ describe('easy mode', () => {
     run(h, 4, () => ({}), env(), EASY);
     expect(Math.abs(h.roll / DEG)).toBeLessThan(1);
   });
+
+  for (const kt0 of [0, 20, 35]) {
+    it(`banking low and slow at ${kt0} kt turns the nose and never builds up speed or a sideways slide`, () => {
+      const h = createFlyingHeli(0, 0, 0, 5 * FT, kt0);
+      h.lever = h.coll = 0.8;
+      let fastest = 0;
+      run(h, 3, (x) => {
+        fastest = Math.max(fastest, Math.hypot(x.vx, x.vz) / KT);
+        return { stickX: 1, collective: (5 * FT - x.y) * 0.02 - x.vy * 0.02 };
+      }, env(), EASY);
+      expect(h.heading / DEG).toBeGreaterThan(30);
+      expect(fastest).toBeLessThan(kt0 + 2);
+      const ur = h.vx * Math.cos(h.heading) + h.vz * Math.sin(h.heading);
+      expect(Math.abs(ur) / KT).toBeLessThan(2);
+    });
+  }
 });
 
 describe('tail rotor modes', () => {

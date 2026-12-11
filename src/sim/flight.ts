@@ -104,6 +104,8 @@ export const THRUST_MAX = (G * MAX_WEIGHT_LB * LB) / 0.85;
 export const EASY_LIFT = (1.15 * 0.85) / 0.93; // same feel as before realistic got more power
 /** Easy mode bank angle while the cyclic is held left or right. */
 export const EASY_BANK = 30 * DEG;
+/** Easy mode: below this speed a bank turns the nose at the rate it would at this speed (30 kt, about 21 degrees a second at 30 degrees of bank). */
+export const EASY_TURN_MIN_SPEED = 30 * KT;
 /** Easy mode nose up / down limit. */
 export const EASY_PITCH_LIMIT = 25 * DEG;
 /** Tail rotor: turn rate per tap, most taps, and build-up / die-away speed in taps per second for hold mode. */
@@ -401,13 +403,14 @@ export function stepHeli(h: Heli, c: Controls, env: Env, s: FlightSettings, dt: 
     // Easy: coordinated turn, g*tan(bank)/V up to 60 degrees, fading to nothing when inverted
     // or vertical. The flight path comes round with the nose, so the craft does not end up
     // sideways; the turn stands in for the sideways pull of the tilted rotor, which is taken out
-    // so it is not counted twice.
-    const bank = smoothstep(20, 45, kt);
+    // so it is not counted twice. This holds at every speed: slow or hovering, a bank turns the
+    // nose at the rate it would at EASY_TURN_MIN_SPEED instead of sliding off sideways and
+    // building up speed.
     const bankTurn = Math.sin(h.roll) / Math.max(0.5, Math.cos(h.roll));
-    const turnRate = (bank * G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, 10);
+    const turnRate = (G * bankTurn * Math.max(0, Math.cos(h.pitch))) / Math.max(vh, EASY_TURN_MIN_SPEED);
     if (canYaw) h.heading += turnRate * dt;
     if (!h.onGround) {
-      const side = bank * Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
+      const side = Math.max(0, Math.cos(h.pitch)) * thrust * (ux * rhx + uz * rhz);
       fx -= side * rhx;
       fz -= side * rhz;
       const c1 = Math.cos(turnRate * dt), s1 = Math.sin(turnRate * dt);
