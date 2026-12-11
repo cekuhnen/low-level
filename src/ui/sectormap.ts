@@ -42,7 +42,7 @@ export interface MapTeam {
 const TEAM_BLUE = '#70b0ff';
 const ARC_GREEN = '#70ff70';
 /** How far out the arc is drawn, metres. */
-const ARC_RADIUS = 2500;
+const ARC_RADIUS = 4500;
 
 /**
  * The team as a friendly box, its laser as a red line, and at the objective the arc a
@@ -156,8 +156,9 @@ export function drawSectorPage(g: Gfx, p: SectorPage) {
   drawGridBars(g, v);
   drawBaseLabels(g, p.world, v);
   drawTroops(g, v, p.troops, p.clock, 0.75);
-  if (p.team) drawTeam(g, v, p.team, p.clock);
   drawObjectives(g, v, p.objectives, p.clock);
+  // over the objective labels: the team is often close to the primary
+  if (p.team) drawTeam(g, v, p.team, p.clock);
   const blink = Math.floor(p.clock * 3) % 2 === 0;
   if (p.markHome && blink) {
     const [hx, hy] = toScreen(v, p.world.home.x, p.world.home.z);
