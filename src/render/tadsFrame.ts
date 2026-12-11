@@ -18,7 +18,8 @@ function localBox(obj: THREE.Object3D): THREE.Box3 {
   const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
   obj.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || !m.visible) return;
+    // a gun's muzzle flash comes and goes: the frame is the vehicle's
+    if (!m.isMesh || !m.visible || m.parent?.userData.flash) return;
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
     box.union(m.geometry.boundingBox!.clone().applyMatrix4(mat.multiplyMatrices(inv, m.matrixWorld)));
   });
