@@ -6,7 +6,7 @@ import { REGION, REGIONS, setRegion } from './region';
 import { nearStrip } from './scenery';
 import { forestAt, generateWorld, groundAt, IRRIGATED, terrainHeight } from './terrain';
 import { inForest } from './heightfield';
-import { threatOf } from './units';
+import { threatOf, THREATS, unitName } from './units';
 
 describe('Middle East', () => {
   let world: World;
@@ -90,7 +90,7 @@ describe('Southeast Asia', () => {
   it('aims the 3rd line\'s 57 mm guns by eye, the better lines\' by radar', () => {
     expect(threatOf('s60', 3)?.track).toBe('optical');
     expect(threatOf('s60', 1)?.track).toBe('radar');
-    expect(threatOf('zsu', 3)?.track).toBe('radar');
+    expect(threatOf('zsu', 3)?.track).toBe('optical'); // a towed ZPU-4
   });
 
   it('is misty or hazy on most real-weather days', () => {
@@ -178,5 +178,43 @@ describe('Western Europe', () => {
     expect(world.fields.length).toBeGreaterThan(30);
     expect(threatOf('s60', 3)?.track).toBe('radar');
     expect(threatOf('infantry', 3)?.seeker).toBe('poor');
+  });
+});
+
+describe('enemy names and equipment by region', () => {
+  afterAll(() => setRegion('europe'));
+
+  it('names units as each region fields them', () => {
+    setRegion('europe');
+    expect(unitName('tank')).toBe('T-74 TANK');
+    expect(unitName('zsu')).toBe('ZSU-23-4');
+    setRegion('mideast');
+    expect(unitName('tank')).toBe('T-62 TANK');
+    setRegion('seasia');
+    expect(unitName('zsu')).toBe('ZPU-4 14.5MM');
+    expect(unitName('bunker')).toBe('LOG BUNKER');
+    setRegion('camerica');
+    expect(unitName('infantry')).toBe('GUERRILLAS');
+    expect(unitName('hind')).toBe('MI-25 HIND');
+  });
+
+  it('towed light guns have no radar; the ZSU does', () => {
+    setRegion('europe');
+    expect(threatOf('zsu', 1)!.track).toBe('radar');
+    setRegion('mideast');
+    expect(threatOf('zsu', 1)!.track).toBe('radar');
+    for (const id of ['seasia', 'camerica'] as const) {
+      setRegion(id);
+      const t = threatOf('zsu', 1)!;
+      expect(t.track).toBe('optical');
+      expect(t.range).toBe(THREATS.zsu!.range);
+    }
+  });
+
+  it('every region names each kind it fields', () => {
+    for (const id of Object.keys(REGIONS) as (keyof typeof REGIONS)[]) {
+      setRegion(id);
+      for (const th of REGION.themes) for (const k of th.kinds) expect(unitName(k).length).toBeGreaterThan(2);
+    }
   });
 });

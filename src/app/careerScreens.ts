@@ -7,7 +7,7 @@ import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, TOUR, type CareerChange, t
 import type { EnemyLine, TimeOfDay } from '../sim/mission';
 import { REGIONS, type RegionId } from '../sim/region';
 import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
-import { UNIT_TYPES, type UnitKind } from '../sim/units';
+import { unitName, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
@@ -389,7 +389,7 @@ export class DebriefScreen extends Menu {
       y += 9;
       const kinds = new Map<UnitKind, number>();
       for (const k of r.kills) kinds.set(k, (kinds.get(k) ?? 0) + 1);
-      const killed = [...kinds].map(([k, c]) => `${c} ${UNIT_TYPES[k].name}`).join(', ');
+      const killed = [...kinds].map(([k, c]) => `${c} ${unitName(k)}`).join(', ');
       g.text(`OBJ ${num(s.objectives)} + TGT ${num(s.targets)}  X RISK ${this.app.risk.toFixed(2)}  X TIME ${s.timeFactor.toFixed(2)}  X ${s.survival.toFixed(1)}`, 10, y, P.text, 'small');
       if (killed) g.text(killed.length > 76 ? killed.slice(0, 74) + '..' : killed, 10, y + 7, P.text, 'small');
     }

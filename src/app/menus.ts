@@ -12,7 +12,7 @@ import {
 import type { Mission } from '../sim/mission';
 import { riskFactor, riskName } from '../sim/scoring';
 import { gridRef, HALF } from '../sim/terrain';
-import { threatOf, UNIT_TYPES, type UnitKind } from '../sim/units';
+import { threatOf, unitName, type UnitKind } from '../sim/units';
 import { drawAirframeUnder, drawWeaponIcon, type Station, type WeaponIcon } from '../ui/art/apache';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia } from '../ui/art/medals';
@@ -274,9 +274,9 @@ export class BriefingScreen extends Menu {
         : t ? `${t.weapon === 'gun' ? 'GUN' : t.weapon === 'flak' ? 'AIRBURST' : 'IR MISSILE'} ${(t.range / 1000).toFixed(1)} KM, ${t.track === 'radar' ? 'RADAR' : 'OPTICAL'}`
         : 'NO THREAT TO AIRCRAFT';
       const danger = k === 'hind' || t?.track === 'radar' || t?.weapon === 'sam';
-      g.text(UNIT_TYPES[k].name, x + 8, y, danger ? P.red : P.ink, 'bold');
+      g.text(unitName(k), x + 8, y, danger ? P.red : P.ink, 'bold');
       g.text(rough(n), W - x, y, P.blue, 'body', 'right');
-      g.text(`${ROLE[k]} - ${threat}`, x + 8, y + 8, P.text, 'small');
+      g.text(`${REGION.kit[k]?.role ?? ROLE[k]} - ${threat}`, x + 8, y + 8, P.text, 'small');
       y += 14;
     }
     g.rich(`Overall, G-2 rates this mission {blue:${sentence(riskName(risk))}}.`, x, y + 1, W - 20, P.text, PAPER_COLORS);

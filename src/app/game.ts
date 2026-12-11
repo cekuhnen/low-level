@@ -8,7 +8,7 @@ import { baseAt, HALF, terrainHeight, type World } from '../sim/terrain';
 import {
   createCombat, eyePos, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
-import { threatOf, UNIT_TYPES } from '../sim/units';
+import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
 import { MFD_SCREEN, MFD_TITLE } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
@@ -896,12 +896,12 @@ export class Game {
       lock: mark(c.lock),
       locked: locked !== null,
       prompt: mark(c.candidate),
-      promptName: prompt ? UNIT_TYPES[prompt.kind].name : '',
+      promptName: prompt ? unitName(prompt.kind) : '',
       lockBearing,
       accuracy,
       marks,
       rocketCue: this.settings.realisticFlight && c.selected === 'rockets' && this.look === 0 ? this.rocketCuePx(pxPerTan) : null,
-      lockName: locked ? UNIT_TYPES[locked.kind].name : '',
+      lockName: locked ? unitName(locked.kind) : '',
       lockRange: locked ? rangeTo(h, locked) : 0,
       note: c.note,
       noteAge: c.time - c.noteAt,

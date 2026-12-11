@@ -3,11 +3,12 @@
 
 import * as THREE from 'three';
 import type { BlastKind, Combat } from '../sim/combat';
+import { REGION, type Variant } from '../sim/region';
 import { UNIT_TYPES, type Unit, type UnitKind } from '../sim/units';
 import type { Look } from './world';
 
-const OLIVE = '#56602e';
-const OLIVE_DARK = '#3c4422';
+const OLIVE_DRAB = '#56602e';
+const OLIVE_DRAB_DARK = '#3c4422';
 const SAND = '#8a7f5c';
 const WRECK = '#2b2824';
 const CONCRETE = '#8c8a7c';
@@ -55,8 +56,84 @@ function barrel(length: number, r: number, color: string, x: number, y: number, 
 const S60_PIVOT = 2;
 const S60_BARREL = 5.2;
 
-/** Model for one unit kind, nose towards -z (north at heading 0). */
+const EARTH = '#5a4a30';
+const LOG = '#3e3020';
+
+/** A ring of sandbags around a gun pit or bunker. */
+function sandbags(g: THREE.Group, n: number, r: number, len: number, h = 0.8, gap = 0, y = 0) {
+  for (let i = 0; i < n; i++) {
+    if (gap && i === 0) continue;
+    const a = ((i + 0.5) / n) * Math.PI * 2;
+    const bag = box(len, h, 0.8, SAND, Math.sin(a) * r, y, Math.cos(a) * r);
+    bag.rotation.y = a;
+    g.add(bag);
+  }
+}
+
+/** A regional model in place of the standard one, nose towards -z. */
+function variant(v: Variant, olive: string, dark: string): THREE.Group {
+  const g = new THREE.Group();
+  switch (v) {
+    case 't62': {
+      // older tank: low hull, round domed turret set forward, long gun
+      g.add(hull(3.3, 1.1, 6.6, 1, olive, 0.4), box(3.6, 0.7, 6.3, dark, 0, 0));
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 0.9, 8), lambert(olive));
+      t.position.set(0, 1.95, 0);
+      g.add(t, barrel(5.6, 0.11, dark, 0, 2, -1.3), box(0.34, 0.34, 0.7, dark, 0, 1.83, -3.6));
+      break;
+    }
+    case 'btr152':
+      // six-wheeled carrier: long bonnet, open box for the troops behind
+      g.add(hull(2.2, 1.2, 2.4, 0.6, olive, 0.9), box(2.3, 1.1, 1, olive, 0, 0.9, -0.6));
+      g.add(box(2.4, 1.4, 3.8, olive, 0, 0.9, 1.8), box(2.1, 0.2, 3.5, dark, 0, 2.15, 1.8));
+      for (const z of [-2.2, 1.2, 2.8]) for (const x of [-1.1, 1.1]) g.add(box(0.35, 1, 1, '#222', x, 0, z));
+      break;
+    case 'zpu4': {
+      // quad 14.5 mm on a four-wheeled carriage, in a pit of sandbags
+      g.add(box(1.8, 0.4, 3.2, dark, 0, 0.6));
+      for (const x of [-1, 1]) for (const z of [-1.1, 1.1]) g.add(box(0.25, 0.8, 0.8, '#222', x, 0.1, z));
+      g.add(box(1.2, 0.7, 1.2, olive, 0, 1, 0.1), box(0.3, 0.5, 0.6, olive, 0.8, 1.3, 0.6));
+      for (const x of [-0.3, 0.3]) for (const y of [1.75, 2.05]) g.add(barrel(2.6, 0.05, '#222', x, y, -0.3, 0.6));
+      sandbags(g, 7, 3.6, 3, 0.8, 1);
+      break;
+    }
+    case 'zu23':
+      // twin 23 mm on a light two-wheeled mount with its legs spread
+      g.add(box(0.7, 0.3, 3.4, dark, 0, 0.2), box(3.4, 0.3, 0.6, dark, 0, 0.2, 0.4));
+      for (const x of [-1.3, 1.3]) g.add(box(0.25, 0.9, 0.9, '#222', x, 0, 0.4));
+      g.add(box(1.4, 0.6, 1.4, olive, 0, 0.6, 0.2), box(0.5, 0.6, 0.5, dark, -0.9, 0.9, 0.7), box(0.5, 0.6, 0.5, dark, 0.9, 0.9, 0.7));
+      for (const x of [-0.25, 0.25]) g.add(barrel(2.8, 0.06, '#222', x, 1.4, -0.2, 0.45));
+      sandbags(g, 6, 3.2, 2.8, 0.6, 1);
+      break;
+    case 'logBunker': {
+      // earth mound roofed with logs, a dark firing slit
+      const mound = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.4, 1.6, 7), lambert(EARTH));
+      mound.position.y = 0.8;
+      g.add(mound);
+      for (const z of [-1.6, -0.5, 0.6, 1.7]) g.add(box(6.2, 0.45, 0.5, LOG, 0, 1.6, z));
+      g.add(box(3, 0.35, 0.6, '#151515', 0, 0.9, -4.1));
+      break;
+    }
+    case 'sandbagBunker':
+      // walls of sandbags under a flat roof
+      for (const y of [0, 0.75]) sandbags(g, 8, 3.4, 2.9, 0.75, 0, y);
+      g.add(box(6, 0.3, 6, '#5c5644', 0, 1.6), box(2.6, 0.35, 0.4, '#151515', 0, 1.2, -3.6));
+      break;
+    case 'pickup':
+      // civilian pickup: cab and a low bed with a tarp
+      g.add(box(2, 0.8, 1.6, '#8a8676', 0, 0.6, -1.7), box(1.9, 0.8, 1.4, '#8a8676', 0, 1.4, -0.4));
+      g.add(box(2, 0.7, 2.6, '#8a8676', 0, 0.6, 1.5), box(1.8, 0.5, 2.3, SAND, 0, 1.3, 1.5));
+      for (const z of [-1.7, 1.6]) for (const x of [-0.95, 0.95]) g.add(box(0.3, 0.75, 0.75, '#222', x, 0, z));
+      break;
+  }
+  return g;
+}
+
+/** Model for one unit kind as fielded in the current region, nose towards -z (north at heading 0). */
 function model(kind: UnitKind): THREE.Group {
+  const [OLIVE, OLIVE_DARK] = REGION.paint ?? [OLIVE_DRAB, OLIVE_DRAB_DARK];
+  const v = REGION.kit[kind]?.model;
+  if (v) return variant(v, OLIVE, OLIVE_DARK);
   const g = new THREE.Group();
   switch (kind) {
     case 'tank':
@@ -76,12 +153,7 @@ function model(kind: UnitKind): THREE.Group {
       // towed 57 mm gun: cross-shaped carriage on jacks, inside a ring of sandbags
       g.add(box(1.1, 0.5, 6.4, OLIVE_DARK, 0, 0.5), box(5.4, 0.4, 0.8, OLIVE_DARK, 0, 0.5));
       for (const x of [-1.2, 1.2]) for (const z of [-2.2, 2.2]) g.add(box(0.5, 1.1, 1.1, '#222', x, 0, z));
-      for (let i = 0; i < 8; i++) {
-        const a = ((i + 0.5) / 8) * Math.PI * 2;
-        const bag = box(3.3, 0.8, 0.8, SAND, Math.sin(a) * 4.8, 0, Math.cos(a) * 4.8);
-        bag.rotation.y = a;
-        g.add(bag);
-      }
+      sandbags(g, 8, 4.8, 3.3);
       // the mount turns, the cradle with the long barrel elevates
       const turret = new THREE.Group();
       turret.name = 'turret';

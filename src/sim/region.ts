@@ -36,6 +36,19 @@ export interface Theme {
   kinds: UnitKind[];
 }
 
+/** A model drawn in place of the standard one for a unit kind. */
+export type Variant = 't62' | 'btr152' | 'zpu4' | 'zu23' | 'logBunker' | 'sandbagBunker' | 'pickup';
+
+/** How a unit kind is fielded in a region, where it differs from the standard. */
+export interface Kit {
+  name?: string;
+  /** Its job, for the intelligence briefing. */
+  role?: string;
+  model?: Variant;
+  /** A towed gun with no radar: it aims by eye. */
+  optical?: boolean;
+}
+
 export interface RegionInfo {
   id: RegionId;
   /** As on the orders, e.g. "WESTERN EUROPE". */
@@ -57,12 +70,16 @@ export interface RegionInfo {
   themes: Theme[];
   /** Hinds per six groups. */
   hinds: number;
+  /** The enemy's equipment where it differs from the standard (Western Europe's). */
+  kit: Partial<Record<UnitKind, Kit>>;
+  /** Vehicle paint, main and dark, where not olive drab. */
+  paint?: [string, string];
 }
 
 export const REGIONS: Record<RegionId, RegionInfo> = {
   europe: {
     id: 'europe', name: 'WESTERN EUROPE', place: 'Western Europe', unit: '3RD ARMORED DIVISION',
-    temp: [38, 78], land: 'temperate', hinds: 2, skies: [0.4, 0.25, 0.15, 0.2], opticalGuns: [],
+    temp: [38, 78], land: 'temperate', hinds: 2, skies: [0.4, 0.25, 0.15, 0.2], opticalGuns: [], kit: {},
     themes: [
       { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'bmp'] },
       { label: 'AIR DEFENSE', kinds: ['zsu', 's60', 'sa9', 'truck', 'btr'] },
@@ -75,6 +92,14 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
   mideast: {
     id: 'mideast', name: 'MIDDLE EAST', place: 'the Middle East', unit: '101ST AIRBORNE DIVISION',
     temp: [70, 108], land: 'desert', hinds: 1, skies: [0.55, 0.25, 0.05, 0.15], opticalGuns: [],
+    // older export armour in desert paint
+    paint: ['#9a8656', '#6c5c3a'],
+    kit: {
+      tank: { name: 'T-62 TANK', model: 't62' },
+      bmp: { name: 'BMP-1 APC' },
+      btr: { name: 'BTR-60 APC' },
+      bunker: { name: 'SANDBAG BUNKER', model: 'sandbagBunker' },
+    },
     // armour in the open, with its air defence riding along
     themes: [
       { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'zsu'] },
@@ -88,6 +113,14 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
   seasia: {
     id: 'seasia', name: 'SOUTHEAST ASIA', place: 'Southeast Asia', unit: '1ST CAVALRY DIVISION',
     temp: [78, 96], land: 'jungle', hinds: 0, skies: [0.25, 0.3, 0.35, 0.1], opticalGuns: [3],
+    // towed guns in pits, log bunkers, old trucks and six-wheeled carriers
+    paint: ['#4a5a30', '#33401f'],
+    kit: {
+      zsu: { name: 'ZPU-4 14.5MM', role: 'TOWED AA GUN', model: 'zpu4', optical: true },
+      btr: { name: 'BTR-152 APC', role: 'OPEN-TOP CARRIER', model: 'btr152' },
+      truck: { name: 'ZIL-157 TRUCK' },
+      bunker: { name: 'LOG BUNKER', model: 'logBunker' },
+    },
     // camps and positions, not columns of armour
     themes: [
       { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'infantry', 'bunker', 'truck'] },
@@ -102,6 +135,15 @@ export const REGIONS: Record<RegionId, RegionInfo> = {
     id: 'camerica', name: 'CENTRAL AMERICA', place: 'Central America', unit: '82ND AIRBORNE DIVISION',
     temp: [66, 92], land: 'highland', hinds: 1, skies: [0.35, 0.3, 0.25, 0.1], opticalGuns: [2, 3],
     newMissiles: true, relief: { ranges: 0.36, peak: 780 },
+    // guerrillas with pickups, a twin 23 on a towed mount, and export Hinds
+    kit: {
+      infantry: { name: 'GUERRILLAS', role: 'GUERRILLA BAND, SAM TEAMS' },
+      zsu: { name: 'ZU-23-2 23MM', role: 'TOWED AA GUN', model: 'zu23', optical: true },
+      btr: { name: 'BTR-60 APC' },
+      truck: { name: 'PICKUP TRUCK', model: 'pickup' },
+      bunker: { name: 'SANDBAG BUNKER', model: 'sandbagBunker' },
+      hind: { name: 'MI-25 HIND' },
+    },
     // guerrilla bands and their camps, a few trucks and captured guns
     themes: [
       { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'infantry', 'truck', 'zsu'] },

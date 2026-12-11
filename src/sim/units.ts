@@ -38,6 +38,11 @@ export const UNIT_TYPES: Record<UnitKind, UnitType> = {
   vulcan: { name: 'M163 VULCAN', armor: 'light', hp: 6, radius: 3.6, height: 1.3 },
 };
 
+/** A unit's name as fielded in the current region, e.g. "T-62 TANK" in the Middle East. */
+export function unitName(kind: UnitKind): string {
+  return REGION.kit[kind]?.name ?? UNIT_TYPES[kind].name;
+}
+
 /** Missile seeker quality: how easily flares and the IR jammer fool it. */
 export type Seeker = 'poor' | 'fair' | 'good';
 
@@ -73,12 +78,15 @@ export const THREATS: Partial<Record<UnitKind, Threat>> = {
 };
 
 const OPTICAL_S60: Threat = { ...THREATS.s60!, track: 'optical' };
+/** A towed 14.5 or 23 mm mount: the same fire, but aimed by eye with no radar. */
+const OPTICAL_ZSU: Threat = { ...THREATS.zsu!, track: 'optical' };
 /** The newer shoulder-fired missile: a better seeker, a little more reach, three rounds. */
 const NEW_MISSILE: Threat = { ...THREATS.infantry!, seeker: 'fair', range: 4200, trackTime: 10, ammo: 3 };
 
 /** A unit's weapon as fielded in the current region and enemy line (some 57s have no radar). */
 export function threatOf(kind: UnitKind, line: EnemyLine): Threat | undefined {
   if (kind === 's60' && REGION.opticalGuns.includes(line)) return OPTICAL_S60;
+  if (kind === 'zsu' && REGION.kit.zsu?.optical) return OPTICAL_ZSU;
   if (kind === 'infantry' && REGION.newMissiles) return NEW_MISSILE;
   return THREATS[kind];
 }
