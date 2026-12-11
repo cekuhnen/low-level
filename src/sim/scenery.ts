@@ -5,8 +5,9 @@
 // Houses are real buildings (solid, on the map). Patches are for the eye only:
 // nothing collides with them.
 
+import { REGION } from './region';
 import { rng } from './math';
-import { HALF, SECTOR, onLowland, type Building, type Strip, type World, type XZ } from './terrain';
+import { HALF, IRRIGATED, SECTOR, onLowland, type Building, type Strip, type World, type XZ } from './terrain';
 
 /** A flat four-cornered patch on the ground. */
 export interface Patch {
@@ -34,7 +35,7 @@ function segDist(px: number, pz: number, a: XZ, b: XZ): number {
   return Math.hypot(px - a[0] - dx * t, pz - a[1] - dz * t);
 }
 
-function nearStrip(strips: Strip[], x: number, z: number, gap: number): boolean {
+export function nearStrip(strips: Strip[], x: number, z: number, gap: number): boolean {
   return strips.some((s) => {
     const reach = s.width / 2 + gap;
     for (let i = 0; i < s.pts.length - 1; i++) if (segDist(x, z, s.pts[i], s.pts[i + 1]) < reach) return true;
@@ -166,6 +167,13 @@ export function addScenery(world: World): Scenery {
     scenery.tufts = scenery.tufts.filter(open);
     scenery.parcels = scenery.parcels.filter(open);
     scenery.rows = scenery.rows.filter(open);
+  }
+  // desert: crops only on the watered land along the river
+  if (REGION.desert) {
+    const wet = world.rivers.filter((r) => !r.dry);
+    const watered = (p: Patch) => nearStrip(wet, (p.corners[0][0] + p.corners[2][0]) / 2, (p.corners[0][1] + p.corners[2][1]) / 2, IRRIGATED);
+    scenery.parcels = scenery.parcels.filter(watered);
+    scenery.rows = scenery.rows.filter(watered);
   }
   return scenery;
 }

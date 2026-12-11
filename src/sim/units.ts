@@ -1,6 +1,7 @@
 // Ground units: what they are, how tough they are, and where they stand in the sector.
 // Placement is seeded, so the same seed always gives the same targets.
 
+import { REGION } from './region';
 import { HALF, SCALE, onLowland, terrainHeight, type World } from './terrain';
 import { fieldValue } from './heightfield';
 import { rng } from './math';
@@ -112,14 +113,8 @@ export interface UnitGroup {
   label: string;
 }
 
-const THEMES: { label: string; kinds: UnitKind[] }[] = [
-  { label: 'ARMOR', kinds: ['tank', 'tank', 'tank', 'bmp', 'bmp'] },
-  { label: 'AIR DEFENSE', kinds: ['zsu', 's60', 'sa9', 'truck', 'btr'] },
-  { label: 'INFANTRY', kinds: ['infantry', 'infantry', 'bunker', 'truck', 'truck'] },
-  { label: 'ARMOR', kinds: ['tank', 'tank', 'btr', 'btr', 'zsu'] },
-  { label: 'SUPPLY', kinds: ['truck', 'truck', 'truck', 'btr', 'infantry'] },
-  { label: 'BUNKERS', kinds: ['bunker', 'bunker', 'infantry', 'sa9', 's60'] },
-];
+/** The enemy groups come from the region (region.ts). */
+const themes = () => REGION.themes;
 
 /** Flat enough to park on: open country under the spot and close around it. */
 function flat(world: World, x: number, z: number, r: number): boolean {
@@ -138,6 +133,7 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
   // RUGGED: air defence sets up where the roads run through valleys and passes
   const passes = world.heights ? valleyPoints(world) : [];
   // a bigger sector gets the set of groups again for each doubling of its side
+  const THEMES = themes();
   const want = THEMES.length * SCALE;
   const k = SCALE;
   const themeOf = (i: number) => THEMES[i % THEMES.length];
@@ -174,13 +170,13 @@ export function placeUnits(world: World, seed: number): { units: Unit[]; groups:
       units.push({ id: units.length, kind, x: ux, y: terrainHeight(world, ux, uz), z: uz, heading: facing + (rand() - 0.5) * 0.8, hp: UNIT_TYPES[kind].hp, alive: true, enemy: true, group: group.id });
     });
   }
-  // Hinds wait in the open some way off two of the far groups; if a group is too near our
+  // Hinds wait in the open some way off far groups (two per six in Europe, one in the Middle East); if a group is too near our
   // bases for that, the next one takes its Hind
   let hinds = 0;
   const order = [2, 4, 5, 3, 1, 0].flatMap((i) => Array.from({ length: k }, (_, n) => i + n * THEMES.length));
   for (const gi of order) {
     const g = groups[gi];
-    if (!g || hinds >= 2 * k) continue;
+    if (!g || hinds >= REGION.hinds * k) continue;
     for (let k = 0; k < 20; k++) {
       const a = rand() * Math.PI * 2;
       const x = g.x + Math.sin(a) * 700, z = g.z - Math.cos(a) * 700;

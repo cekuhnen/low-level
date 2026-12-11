@@ -72,24 +72,25 @@ function buildingMesh(b: Building): THREE.Object3D {
 }
 
 // RUGGED colours by height above the lowland (metres), and the rock that shows on steep faces
-const BANDS: [number, string][] = [
+// (read from the palette when the world is built, so they follow the region)
+const bandColours = (): [number, string][] => [
   [18, PAL.grass],
-  [45, '#3f9c36'],
-  [130, '#5a8c32'],
-  [240, '#7c8238'],
-  [360, '#8a6e44'],
-  [480, '#7e7468'],
-  [560, '#9a968e'],
-  [Infinity, '#e6e8ee'],
+  [45, PAL.band1],
+  [130, PAL.band2],
+  [240, PAL.band3],
+  [360, PAL.band4],
+  [480, PAL.band5],
+  [560, PAL.band6],
+  [Infinity, PAL.snow],
 ];
-const ROCK = new THREE.Color('#7a6a5a');
 
 /** One flat-shaded triangle per half cell, coloured by height above the lowland and steepness. */
 function ruggedGeometry(f: Heightfield): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const row = f.n + 1;
-  const bands = BANDS.map(([top, c]) => [top, new THREE.Color(c)] as const);
+  const bands = bandColours().map(([top, c]) => [top, new THREE.Color(c)] as const);
+  const ROCK = new THREE.Color(PAL.rock);
   const c = new THREE.Color();
   const tri = (ax: number, az: number, ah: number, bx: number, bz: number, bh: number, cx: number, cz: number, ch: number, mean: number) => {
     pos.push(ax, ah, az, bx, bh, bz, cx, ch, cz);
@@ -232,7 +233,7 @@ export class WorldView {
       g.translate(f.cx, 0, f.cz);
       lay(g.toNonIndexed(), fieldCols[f.shade], -90);
     }
-    for (const r of world.rivers) lay(stripGeometry(r), PAL.river, -80);
+    for (const r of world.rivers) lay(stripGeometry(r), r.dry ? PAL.wadi : PAL.river, -80);
     for (const r of world.roads) lay(stripGeometry(r), PAL.road, -70);
 
     // bases: concrete pad and landing T

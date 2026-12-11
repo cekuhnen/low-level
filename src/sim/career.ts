@@ -9,12 +9,16 @@
 // - Training: completing one with an objective earns the National Defense Service Medal
 //   (once) and makes a sergeant WO1. Training is not scored.
 // - Purple Heart: for every mission in which the pilot is wounded, killed included.
+// - Tours: five successful missions in a region make a tour. The first tour in a region earns
+//   its campaign medal; every later tour, in any region, an Air Medal.
 // - A pilot killed or taken prisoner gets no reprimand and no promotion; heroism still counts.
 //
 // Check from the reference video: a sergeant scoring 4,840 with both objectives gets the
 // Bronze Star and promotion to WO1.
 
-export type Medal = 'nds' | 'acm' | 'bsm' | 'ss' | 'dsc' | 'moh' | 'ph';
+import type { RegionId } from './region';
+
+export type Medal = 'nds' | 'acm' | 'bsm' | 'ss' | 'dsc' | 'moh' | 'ph' | 'am' | 'ecm' | 'mecm';
 
 export const MEDALS: Record<Medal, { name: string; short: string }> = {
   nds: { name: 'NATIONAL DEFENSE SERVICE MEDAL', short: 'NDS' },
@@ -24,10 +28,18 @@ export const MEDALS: Record<Medal, { name: string; short: string }> = {
   dsc: { name: 'DISTINGUISHED SERVICE CROSS', short: 'DSC' },
   moh: { name: 'MEDAL OF HONOR', short: 'MOH' },
   ph: { name: 'PURPLE HEART', short: 'PH' },
+  am: { name: 'AIR MEDAL', short: 'AM' },
+  ecm: { name: 'EUROPE CAMPAIGN MEDAL', short: 'ECM' },
+  mecm: { name: 'MIDDLE EAST CAMPAIGN MEDAL', short: 'MECM' },
 };
 
+/** Successful missions in one region that make a tour. */
+export const TOUR = 5;
+/** The campaign medal for a first tour in each region. */
+export const CAMPAIGN: Record<RegionId, Medal> = { europe: 'ecm', mideast: 'mecm' };
+
 /** Highest first, as worn. */
-export const MEDAL_ORDER: Medal[] = ['moh', 'dsc', 'ss', 'bsm', 'ph', 'acm', 'nds'];
+export const MEDAL_ORDER: Medal[] = ['moh', 'dsc', 'ss', 'bsm', 'ph', 'am', 'acm', 'nds', 'mecm', 'ecm'];
 
 /** Points in one mission for each heroism award, highest first. */
 export const HEROISM: [Medal, number][] = [['moh', 12000], ['dsc', 9000], ['ss', 6500], ['bsm', 4000], ['acm', 2500]];
@@ -40,6 +52,8 @@ export interface CareerRecord {
   score: number;
   reprimands: number;
   medals: Partial<Record<Medal, number>>;
+  /** Successful missions flown in each region. */
+  tours?: Partial<Record<RegionId, number>>;
 }
 
 export interface MissionResult {
@@ -52,15 +66,17 @@ export interface MissionResult {
   wounded?: boolean;
   /** Killed or taken prisoner: the career ends with this mission. */
   lost?: boolean;
+  /** Where it was flown, for tours. */
+  region?: RegionId;
 }
 
 export interface CareerChange {
   promoted: boolean;
-  /** The heroism award, or the Purple Heart when that is all there is. */
-  medal: Medal | null;
-  /** A Purple Heart came with this mission (as well as `medal` when that is a heroism award). */
-  purpleHeart: boolean;
+  /** Decorations awarded for this mission, each presented in turn: heroism, tour, wounds. */
+  medals: Medal[];
   reprimand: boolean;
+  /** This mission completed a tour: which one in the region (1 = first). */
+  tour: number;
 }
 
 export function heroismCount(r: CareerRecord): number {
@@ -70,10 +86,16 @@ export function heroismCount(r: CareerRecord): number {
 /** Apply a finished mission to the record (its score already added). */
 export function applyCareer(r: CareerRecord, m: MissionResult): CareerChange {
   const success = m.primary || m.secondary;
-  const out: CareerChange = { promoted: false, medal: null, purpleHeart: false, reprimand: false };
+  const out: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
   const award = (k: Medal) => {
     r.medals[k] = (r.medals[k] ?? 0) + 1;
-    out.medal = k;
+    out.medals.push(k);
+  };
+  // wounds are decorated last, after heroism and tours
+  let wounded = false;
+  const finish = () => {
+    if (wounded) award('ph');
+    return out;
   };
   if (m.training) {
     if (success) {
@@ -85,27 +107,32 @@ export function applyCareer(r: CareerRecord, m: MissionResult): CareerChange {
     }
     return out;
   }
-  if (m.wounded && !m.aborted) {
-    award('ph');
-    out.purpleHeart = true;
-  }
+  wounded = !!m.wounded && !m.aborted;
   if (!success) {
     if (!m.lost) {
       r.reprimands++;
       out.reprimand = true;
     }
-    return out;
+    return finish();
   }
   const hero = HEROISM.find(([, need]) => m.points >= need);
   if (hero) award(hero[0]);
-  if (m.lost) return out;
+  if (m.region) {
+    const tours = (r.tours ??= {});
+    const n = (tours[m.region] = (tours[m.region] ?? 0) + 1);
+    if (n % TOUR === 0) {
+      out.tour = n / TOUR;
+      award(out.tour === 1 ? CAMPAIGN[m.region] : 'am');
+    }
+  }
+  if (m.lost) return finish();
   const merit = r.score + 3000 * heroismCount(r) - 4000 * r.reprimands;
   const next = r.rank + 1;
   if (next < RANK_SCORE.length && (r.rank === 0 || merit >= RANK_SCORE[next])) {
     r.rank = next;
     out.promoted = true;
   }
-  return out;
+  return finish();
 }
 
 /** Ribbon initials for the record, highest first: "DSC SS BSV NDS". */

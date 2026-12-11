@@ -3,8 +3,9 @@
 // and the choice of what to do next.
 
 import { recordMission, recordTop, RANKS } from '../save/roster';
-import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, type CareerChange, type Medal } from '../sim/career';
+import { applyCareer, MEDALS, MEDAL_ORDER, medalLine, TOUR, type CareerChange, type Medal } from '../sim/career';
 import type { EnemyLine, TimeOfDay } from '../sim/mission';
+import { REGIONS } from '../sim/region';
 import { riskFactor, riskName, scoreMission, type Score, type Style } from '../sim/scoring';
 import { UNIT_TYPES, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
@@ -15,7 +16,7 @@ import { drawPortrait } from '../ui/art/portraits';
 import { Gfx, H, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperBar, paperPage, rule } from '../ui/theme';
 import { button, choiceRow, radioStack } from '../ui/widgets';
-import type { App } from './app';
+import { regionFor, type App } from './app';
 import type { FlightReport } from './game';
 import { clockTime, LINE_NAMES, Menu, num, STYLES } from './menu';
 import { saveSettings } from './settings';
@@ -29,7 +30,7 @@ export const DUTIES: { id: Duty; title: string; text: string; place: string; bui
   { id: 'training', title: 'Flight Training in the USA:', text: 'Learn to fly and fight against targets that shoot blanks.', place: 'the U.S.A.', built: true },
   { id: 'seasia', title: '1st Cavalry in Southeast Asia:', text: 'Jungle ridges. The enemy is lightly armed but hard to find.', place: 'Southeast Asia', built: false },
   { id: 'camerica', title: '82nd Airborne in Central America:', text: 'Rough country. Guerrillas with better weapons.', place: 'Central America', built: false },
-  { id: 'mideast', title: '101st Airborne in the Middle East:', text: 'Desert duels against modern missiles and flak.', place: 'the Middle East', built: false },
+  { id: 'mideast', title: '101st Airborne in the Middle East:', text: 'Desert armor, modern flak and missiles, heat that cuts your lift.', place: 'the Middle East', built: true },
   { id: 'europe', title: '3rd Armored in Western Europe:', text: 'Hold the line against massed armor from the east.', place: 'Western Europe', built: true },
 ];
 
@@ -39,10 +40,13 @@ const STYLE_TEXT: Record<Style, { title: string; text: string }> = {
   hazardous: { title: 'Volunteer Hazardous Duty', text: 'For pilots who think survival is somebody else\'s problem.' },
 };
 
+const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+
 const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 function currentDuty(app: App): Duty {
-  return app.ctx.settings.training ? 'training' : 'europe';
+  const s = app.ctx.settings;
+  return s.training ? 'training' : s.region;
 }
 
 function currentRisk(app: App): number {
@@ -141,8 +145,13 @@ export class DutyScreen extends Menu {
 
   private accept() {
     const s = this.app.ctx.settings;
-    s.training = DUTIES[this.sel].id === 'training';
+    const before = regionFor(s);
+    const id = DUTIES[this.sel].id;
+    s.training = id === 'training';
+    if (id === 'europe' || id === 'mideast') s.region = id;
     saveSettings(s);
+    // a new country means a new sector
+    if (regionFor(s) !== before) this.app.rebuildWorld();
     this.app.summary();
   }
 
@@ -306,7 +315,7 @@ export class RealityScreen extends Menu {
 
 export class DebriefScreen extends Menu {
   private score: Score;
-  private change: CareerChange = { promoted: false, medal: null, purpleHeart: false, reprimand: false };
+  private change: CareerChange = { promoted: false, medals: [], reprimand: false, tour: 0 };
 
   constructor(app: App, private r: FlightReport) {
     super(app);
@@ -321,7 +330,7 @@ export class DebriefScreen extends Menu {
     const lost = scored && r.status !== 'active';
     this.change = applyCareer(p, {
       points: this.score.total, primary: r.primary, secondary: r.secondary, training: r.training, aborted: r.ending === 'abort',
-      wounded: scored && r.wounded, lost,
+      wounded: scored && r.wounded, lost, region: scored ? regionFor(app.ctx.settings) : undefined,
     });
     if (lost) p.status = r.status;
     // the board shows the decorations the pilot holds after this mission
@@ -331,8 +340,7 @@ export class DebriefScreen extends Menu {
   }
 
   private next() {
-    const c = this.change;
-    const medals = [c.medal, c.purpleHeart && c.medal !== 'ph' ? 'ph' as const : null].filter((m): m is Medal => !!m);
+    const medals = this.change.medals;
     this.app.go(medals.length ? new CeremonyScreen(this.app, medals, this.r.training) : new RecordScreen(this.app));
   }
 
@@ -355,7 +363,9 @@ export class DebriefScreen extends Menu {
       : r.status === 'kia' ? ' {red:You were killed in action.}'
       : r.status === 'mia' ? ' {red:You were taken prisoner and are listed missing in action.}'
       : r.wounded ? ' {red:You were wounded.}' : '';
-    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}`;
+    const t = this.change.tour;
+    const tour = t ? ` This completes your {green:${ORDINAL[t - 1] ?? `${t}th`} tour} in ${REGIONS[regionFor(this.app.ctx.settings)].place}.` : '';
+    return `Your mission was ${verdict}: the primary objective was ${obj(r.primary)}, the secondary objective was ${obj(r.secondary)}, other enemies took ${losses}.${end}${own}${fate}${tour}`;
   }
 
   protected draw(g: Gfx) {
@@ -390,14 +400,14 @@ export class DebriefScreen extends Menu {
       g.rich('{red:A reprimand goes on your record.} Reprimands slow promotion.', 10, y, W - 20, P.text, PAPER_COLORS);
       y += 22;
     }
-    if (c.medal) {
-      g.text('MEDAL AWARDED:', W / 2, y, P.blue, 'bold', 'center');
+    if (c.medals.length) {
+      g.text(c.medals.length > 1 ? 'MEDALS AWARDED:' : 'MEDAL AWARDED:', W / 2, y, P.blue, 'bold', 'center');
       const by = y + 9, bh = Math.max(36, 184 - by);
       g.rect(14, by + 2, W - 26, bh, '#606068');
       g.rect(12, by, W - 26, bh, P.ink);
-      const both = c.purpleHeart && c.medal !== 'ph';
-      drawMedal(g, { x: W / 2 - 14 - (both ? 24 : 0), y: by + 3, w: 28, h: bh - 6 }, c.medal);
-      if (both) drawMedal(g, { x: W / 2 + 10, y: by + 3, w: 28, h: bh - 6 }, 'ph');
+      // side by side, centred
+      const gap = 48, x0 = W / 2 - 14 - ((c.medals.length - 1) * gap) / 2;
+      c.medals.forEach((m, i) => drawMedal(g, { x: x0 + i * gap, y: by + 3, w: 28, h: bh - 6 }, m));
     }
     button(g, this.hits, { x: 236, y: 186, w: 80, h: 12 }, 'CONTINUE', () => this.next(), { style: 'cyan' });
   }
@@ -475,6 +485,8 @@ export class CeremonyScreen extends Menu {
     const head = status === 'kia' ? `In memory of ${name}.` : status === 'mia' ? `For ${name}, missing in action.` : `Congratulations, ${name}.`;
     g.text(head, 10, 126, '#ffffff', 'body');
     const why = this.training ? 'Your performance in training was superior.'
+      : this.medal === 'ecm' || this.medal === 'mecm' ? `For a tour of duty in ${MEDALS[this.medal].name.includes('EUROPE') ? 'Western Europe' : 'the Middle East'},`
+      : this.medal === 'am' ? 'For meritorious achievement while in aerial flight,'
       : this.medal === 'ph' ? (status === 'kia' ? 'For wounds received in action that proved fatal,' : 'For wounds received in action against an armed enemy,')
       : this.medal === 'acm' ? 'For meritorious service in action against the enemy,'
       : 'For gallantry in action against an armed enemy,';
@@ -523,7 +535,8 @@ export class RecordScreen extends Menu {
       g.text(`${RANKS[p.rank]} ${p.name}`, 14, 80, P.blue, 'bold');
       if (p.status !== 'active') g.text(p.status === 'kia' ? 'KILLED IN ACTION' : 'MISSING IN ACTION', W - 14, 89, P.red, 'small', 'right');
       g.text(`${num(p.score)} PTS.`, W - 14, 80, P.blue, 'bold', 'right');
-      g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   REPRIMANDS ${p.reprimands}`, 14, 89, P.text, 'small');
+      const tours = Object.values(p.tours ?? {}).reduce((a, n) => a + Math.floor((n ?? 0) / TOUR), 0);
+      g.text(`MISSIONS ${p.missions}   KILLS ${p.kills}   TOURS ${tours}   REPRIMANDS ${p.reprimands}`, 14, 89, P.text, 'small');
       // the medal case
       g.rect(14, 99, W - 24, 82, '#707078');
       g.rect(12, 97, W - 24, 82, P.ink);

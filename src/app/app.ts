@@ -19,9 +19,23 @@ import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScree
 import { createCombat } from '../sim/combat';
 import { generateMission } from '../sim/mission';
 import { loadSettings, type Settings } from './settings';
+import { setRegion, type RegionId } from '../sim/region';
+import { applyRegionPalette } from '../render/palette';
 
-/** One sector for now; missions vary the enemy, not the ground. */
-const WORLD_SEED = 1986;
+/** One sector per region; missions vary the enemy, not the ground. Training flies over Europe. */
+const WORLD_SEEDS: Record<RegionId, number> = { europe: 1986, mideast: 1991 };
+
+export function regionFor(s: Settings): RegionId {
+  return s.training ? 'europe' : s.region;
+}
+
+/** Set the region everywhere (generator, units, missions, colours) and build its sector. */
+function buildWorld(s: Settings): World {
+  const id = regionFor(s);
+  setRegion(id);
+  applyRegionPalette(id);
+  return generateWorld(WORLD_SEEDS[id], s.terrain);
+}
 
 export interface Screen {
   update(dt: number): void;
@@ -56,17 +70,17 @@ export class App {
     sound.setEnabled(settings.sound);
     // ?sector=1 builds the old 14.4 km map, for comparison
     if (new URLSearchParams(location.search).get('sector') === '1') setSectorScale(1);
-    const world = generateWorld(WORLD_SEED, settings.terrain);
+    const world = buildWorld(settings);
     this.ctx = { display, input, sound, settings, world, view: new WorldView(world) };
     this.roster = loadRoster(localStorage);
     this.screen = new TitleScreen(this);
   }
 
-  /** Rebuild the sector and its 3D view after the terrain setting changes. */
+  /** Rebuild the sector and its 3D view after the terrain or the region changes. */
   rebuildWorld() {
     const ctx = this.ctx;
     ctx.view.dispose();
-    ctx.world = generateWorld(WORLD_SEED, ctx.settings.terrain);
+    ctx.world = buildWorld(ctx.settings);
     ctx.view = new WorldView(ctx.world);
   }
 

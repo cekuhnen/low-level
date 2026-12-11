@@ -8,6 +8,7 @@ import type { Box } from '../widgets';
 type Stripes = [string, number][];
 
 const R = '#c81c24', WH = '#f4f4f4', B = '#1c2c8c', Y = '#f0c020', G = '#1c7a34', LB = '#58a0e0', P = '#6a2a8a';
+const UB = '#2038b0', OR = '#f09020', SAND = '#d8b878', K = '#181818';
 
 export const RIBBONS: Record<Medal, Stripes> = {
   nds: [[R, 4], [WH, 1], [B, 1], [WH, 1], [R, 1], [Y, 6], [R, 1], [WH, 1], [B, 1], [WH, 1], [R, 4]],
@@ -17,6 +18,11 @@ export const RIBBONS: Record<Medal, Stripes> = {
   dsc: [[R, 2], [WH, 1], [B, 14], [WH, 1], [R, 2]],
   moh: [[LB, 20]],
   ph: [[WH, 2], [P, 16], [WH, 2]],
+  // Air Medal: ultramarine with two golden-orange bands
+  am: [[UB, 4], [OR, 2], [UB, 8], [OR, 2], [UB, 4]],
+  // our own campaign ribbons: Europe in green, white and blue; the Middle East on sand
+  ecm: [[G, 5], [WH, 1], [B, 4], [WH, 1], [G, 5]],
+  mecm: [[SAND, 6], [G, 1], [WH, 1], [K, 1], [R, 1], [SAND, 2], [R, 1], [K, 1], [WH, 1], [G, 1], [SAND, 6]],
 };
 
 const BRONZE = '#c08838', BRONZE_HI = '#f0c060', GOLD = '#f0c830', SILVER = '#d8d8e0';
@@ -84,6 +90,22 @@ export function drawMedal(g: Gfx, b: Box, m: Medal) {
     case 'moh':
       star(g, cx, cy, r * 1.25, GOLD);
       g.circle(cx, cy, r * 0.35, '#2a7a3a');
+      break;
+    case 'am':
+      // compass rose: two crossed diamonds
+      g.poly([[cx, cy - r * 1.1], [cx + r * 0.3, cy], [cx, cy + r * 1.1 / 1.2], [cx - r * 0.3, cy]], BRONZE);
+      g.poly([[cx - r * 1.1, cy], [cx, cy - r * 0.25], [cx + r * 1.1, cy], [cx, cy + r * 0.25]], BRONZE);
+      g.circle(cx, cy, r * 0.35, BRONZE_HI);
+      break;
+    case 'ecm':
+      g.circle(cx, cy, r, BRONZE, '#805020', 0.8);
+      g.rect(cx - r * 0.25, cy - r * 0.6, r * 0.5, r * 1.0, BRONZE_HI); // a tower
+      g.rect(cx - r * 0.45, cy - r * 0.7, r * 0.9, r * 0.2, BRONZE_HI);
+      break;
+    case 'mecm':
+      g.circle(cx, cy, r, BRONZE, '#805020', 0.8);
+      g.rect(cx - r * 0.06, cy - r * 0.3, r * 0.12, r * 0.9, BRONZE_HI); // a palm
+      g.poly([[cx - r * 0.6, cy - r * 0.1], [cx, cy - r * 0.6], [cx + r * 0.6, cy - r * 0.1], [cx, cy - r * 0.35]], BRONZE_HI);
       break;
     case 'ph':
       g.poly([[cx, cy + r * 0.8], [cx - r, cy - r * 0.1], [cx - r * 0.6, cy - r * 0.7], [cx, cy - r * 0.3], [cx + r * 0.6, cy - r * 0.7], [cx + r, cy - r * 0.1]], P);

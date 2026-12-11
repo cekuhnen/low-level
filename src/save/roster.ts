@@ -3,6 +3,7 @@
 
 import type { Medal } from '../sim/career';
 import type { PilotStatus } from '../sim/fate';
+import type { RegionId } from '../sim/region';
 import type { EnemyLine } from '../sim/mission';
 import type { Style } from '../sim/scoring';
 
@@ -20,6 +21,8 @@ export interface Pilot {
   best: number;
   reprimands: number;
   medals: Partial<Record<Medal, number>>;
+  /** Successful missions in each region (five make a tour). Missing in saves before regions. */
+  tours?: Partial<Record<RegionId, number>>;
   status: PilotStatus;
 }
 

@@ -3,6 +3,7 @@
 import type { FlightSettings } from '../sim/flight';
 import type { TerrainKind } from '../sim/terrain';
 import type { TimeOfDay, WeatherSetting } from '../sim/mission';
+import type { RegionId } from '../sim/region';
 
 const KEY = 'lowlevel.settings';
 
@@ -23,6 +24,8 @@ export interface Settings extends FlightSettings {
   weather: WeatherSetting;
   /** Training: no damage, endless stores and fuel, crashes forgiven, nothing scored. */
   training: boolean;
+  /** Where the pilot serves when not in training (duty page). */
+  region: RegionId;
   /** CLASSIC pyramid hills or RUGGED mountain ranges (assignment screen). */
   terrain: TerrainKind;
   /** The player picked the terrain themselves; until then it follows the default. */
@@ -33,7 +36,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, timeOfDay: 'orders', weather: 'real', training: false, terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, timeOfDay: 'orders', weather: 'real', training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

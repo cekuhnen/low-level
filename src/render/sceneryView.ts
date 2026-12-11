@@ -1,6 +1,7 @@
 // three.js side of the countryside. There are thousands of small objects, so
 // everything is merged or instanced: a handful of draw calls in all.
 
+import { REGION } from '../sim/region';
 import * as THREE from 'three';
 import { PAL } from './palette';
 import type { Patch } from '../sim/scenery';
@@ -116,10 +117,30 @@ function addSettlements(scene: THREE.Scene, buildings: Building[]) {
   instances(scene, spire, PAL.roofRed, spires);
 }
 
-const FOREST_FLOOR = '#2c7a2c';
-const TREE_COLOURS = ['#1f6428', '#2a7430', '#195a24'];
 /** Trees per wooded cell: enough that a wood reads as a wood, not a scatter. */
 const TREES_PER_CELL = 14;
+
+/** A conifer: one cone over a 1 x 1 footprint, 1 high. */
+function coneGeometry(): THREE.BufferGeometry {
+  const cone = new THREE.ConeGeometry(1, 1, 6);
+  cone.translate(0, 0.5, 0);
+  return cone;
+}
+
+/** A date palm in the same 1 x 1 x 1 box: a thin trunk and a flat, drooping crown on top. */
+function palmGeometry(): THREE.BufferGeometry {
+  const trunk = new THREE.CylinderGeometry(0.08, 0.12, 0.8, 5);
+  trunk.translate(0, 0.4, 0);
+  const crown = new THREE.ConeGeometry(1, 0.3, 7);
+  // point up: the fronds fall away from the top
+  crown.translate(0, 0.85, 0);
+  const geo = new THREE.BufferGeometry();
+  const a = trunk.toNonIndexed(), b = crown.toNonIndexed();
+  const pos = [...a.getAttribute('position').array, ...b.getAttribute('position').array];
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
 
 /** RUGGED woods: a dark floor laid over each wooded cell and flat-shaded cone trees on it. */
 function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
@@ -128,7 +149,7 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
   const rand = rng(world.seed * 61 + 5);
   const floor: number[] = [];
   const trees: TreeAt[] = [];
-  const colours = TREE_COLOURS.map((c) => new THREE.Color(c));
+  const colours = [PAL.treeA, PAL.treeB, PAL.treeC].map((c) => new THREE.Color(c));
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (let j = 0; j < f.n; j++) {
     for (let i = 0; i < f.n; i++) {
@@ -147,11 +168,9 @@ function addForest(scene: THREE.Scene, world: World, ground: GroundLayers) {
     }
   }
   if (!floor.length) return;
-  ground.add(drapeGeometry(geometry(floor), world), FOREST_FLOOR, -84);
-  const cone = new THREE.ConeGeometry(1, 1, 6);
-  cone.translate(0, 0.5, 0);
+  ground.add(drapeGeometry(geometry(floor), world), PAL.forestFloor, -84);
   // one mesh per tile, so woods out of view are skipped
-  tiledInstances(scene, cone, flirAware(lambert('#ffffff')), trees);
+  tiledInstances(scene, REGION.desert ? palmGeometry() : coneGeometry(), flirAware(lambert('#ffffff')), trees);
 }
 
 export function addSceneryMeshes(scene: THREE.Scene, world: World, ground: GroundLayers) {

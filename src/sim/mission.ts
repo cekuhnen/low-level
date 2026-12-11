@@ -4,6 +4,7 @@
 
 import type { Combat } from './combat';
 import { rng } from './math';
+import { REGION } from './region';
 import { gridRef, type World } from './terrain';
 import type { UnitGroup } from './units';
 
@@ -76,8 +77,6 @@ const WORDS: [string, string][] = [
   ['HAMMER', 'WILLOW'], ['PEBBLE', 'TEMPEST'],
 ];
 
-export const REGION = 'WESTERN EUROPE';
-export const UNIT_NAME = '3RD ARMORED DIVISION';
 
 function objective(g: UnitGroup): Objective {
   return { group: g.id, label: g.label, task: TASKS[g.label] ?? `DESTROY ${g.label}`, x: g.x, z: g.z, grid: gridRef(g.x, g.z) };
@@ -111,12 +110,14 @@ export function generateMission(seed: number, world: World, groups: UnitGroup[],
   const minutes = rand() < 0.5 ? '00' : '30';
   const baseWind = Math.round(rand() * 18);
   const windFrom = Math.round(rand() * 35) * 10;
-  const tempF = 38 + Math.round(rand() * 40);
+  // the same draw spread over the region's range: Europe 38 to 78 F, Middle East 70 to 108 F
+  const [lo, hi] = REGION.temp;
+  const tempF = lo + Math.round(rand() * (hi - lo));
   return {
     seed,
     orderNo,
-    region: REGION,
-    unit: UNIT_NAME,
+    region: REGION.name,
+    unit: REGION.unit,
     password,
     countersign,
     hHour: `${String(hour).padStart(2, '0')}${minutes}`,

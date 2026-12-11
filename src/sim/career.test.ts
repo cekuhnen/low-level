@@ -9,7 +9,7 @@ describe('career', () => {
     const r = fresh();
     r.score += 4840;
     const c = applyCareer(r, { ...ok, points: 4840 });
-    expect(c).toEqual({ promoted: true, medal: 'bsm', purpleHeart: false, reprimand: false });
+    expect(c).toEqual({ promoted: true, medals: ['bsm'], reprimand: false, tour: 0 });
     expect(r.rank).toBe(1);
   });
 
@@ -23,8 +23,8 @@ describe('career', () => {
 
   it('training earns the National Defense Service Medal once and makes WO1', () => {
     const r = fresh();
-    expect(applyCareer(r, { ...ok, training: true, points: 0 })).toEqual({ promoted: true, medal: 'nds', purpleHeart: false, reprimand: false });
-    expect(applyCareer(r, { ...ok, training: true, points: 0 })).toEqual({ promoted: false, medal: null, purpleHeart: false, reprimand: false });
+    expect(applyCareer(r, { ...ok, training: true, points: 0 })).toEqual({ promoted: true, medals: ['nds'], reprimand: false, tour: 0 });
+    expect(applyCareer(r, { ...ok, training: true, points: 0 })).toEqual({ promoted: false, medals: [], reprimand: false, tour: 0 });
   });
 
   it('promotes one rank at most per mission, slowed by reprimands', () => {
@@ -38,11 +38,10 @@ describe('career', () => {
 
   it('gives a Purple Heart for a wound, alone or with a heroism award', () => {
     const r = fresh();
-    expect(applyCareer(r, { ...ok, points: 500, wounded: true }).medal).toBe('ph');
+    expect(applyCareer(r, { ...ok, points: 500, wounded: true }).medals).toEqual(['ph']);
     r.score += 4840;
     const c = applyCareer(r, { ...ok, points: 4840, wounded: true });
-    expect(c.medal).toBe('bsm');
-    expect(c.purpleHeart).toBe(true);
+    expect(c.medals).toEqual(['bsm', 'ph']);
     expect(r.medals.ph).toBe(2);
   });
 
@@ -54,8 +53,32 @@ describe('career', () => {
     hero.score += 7000;
     const c = applyCareer(hero, { ...ok, points: 7000, lost: true, wounded: true });
     expect(c.promoted).toBe(false);
-    expect(c.medal).toBe('ss');
+    expect(c.medals).toEqual(['ss', 'ph']);
     expect(hero.medals.ph).toBe(1);
+  });
+
+  it('makes a tour of five successes: the campaign medal first, then Air Medals', () => {
+    const r = fresh();
+    r.rank = 1;
+    const fly = (region: 'europe' | 'mideast', primary = true) => applyCareer(r, { ...ok, primary, secondary: false, points: 800, region });
+    for (let i = 0; i < 4; i++) expect(fly('mideast').medals).toEqual([]);
+    // a failure does not count towards the tour
+    fly('mideast', false);
+    const first = fly('mideast');
+    expect(first.tour).toBe(1);
+    expect(first.medals).toEqual(['mecm']);
+    for (let i = 0; i < 4; i++) fly('mideast');
+    const second = fly('mideast');
+    expect(second.tour).toBe(2);
+    expect(second.medals).toEqual(['am']);
+    // a tour elsewhere starts with that region's own campaign medal
+    for (let i = 0; i < 4; i++) fly('europe');
+    expect(fly('europe').medals).toEqual(['ecm']);
+    expect(r.tours).toEqual({ mideast: 10, europe: 5 });
+  });
+
+  it('wears the new decorations in order', () => {
+    expect(medalLine({ ecm: 1, am: 2, nds: 1, mecm: 1, bsm: 1 })).toBe('BSV AM NDS MECM ECM');
   });
 
   it('lists ribbons highest first', () => {

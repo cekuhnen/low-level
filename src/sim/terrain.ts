@@ -7,8 +7,9 @@
 // North is -z. The sector is 28.8 km square centred on the origin and divided into
 // 12 x 12 grid cells of 2.4 km (setSectorScale(1) gives the old 14.4 km, 1.2 km cells).
 
+import { REGION } from './region';
 import { DEG, clamp, rng } from './math';
-import { addScenery, type Scenery } from './scenery';
+import { addScenery, nearStrip, type Scenery } from './scenery';
 import { buildForest, buildRugged, carveStrip, fieldHeight, fieldValue, inForest, levelSpot, levelsAlong, limitGrade, routeRoad, sampleField, smoothLevels, updateRise, type Heightfield } from './heightfield';
 
 /** Height of the forest canopy above the ground, metres. */
@@ -52,6 +53,8 @@ export interface Hill {
 export interface Strip {
   pts: XZ[];
   width: number;
+  /** A desert wadi: a dry, sandy bed instead of water. */
+  dry?: boolean;
 }
 
 export interface Field {
@@ -393,6 +396,10 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     roads.push(wander(xr, [forward[0].x + 80, forward[0].z], 0, 500, 0.35, 8));
   }
 
+  // desert: only the first river carries water; the rest are dry wadis
+  if (REGION.desert) rivers.forEach((r, i) => (r.dry = i > 0));
+  const wet = rivers.filter((r) => !r.dry);
+
   // RUGGED: the same rivers, roads and bases, but mountain ranges on a height grid instead of
   // the pyramids. The hills are still generated above so the random stream, and with it the
   // rest of the map, stays the same as CLASSIC.
@@ -428,6 +435,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
       strips: [...rivers, ...roads].map((r) => ({ pts: r.pts, flat: r.width / 2 + 75, ramp: 1 })),
       spots: bases.map((b) => ({ x: b.x, z: b.z, flat: b.forward ? 400 : 650, ramp: 1 })),
     });
+    // desert: no woods, only palm groves along the river
+    if (REGION.desert) f.forest = palmGroves(f, seed, wet, roads, bases);
   }
 
   // enough of a world for onLowland before the rest exists
@@ -440,6 +449,8 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     if (bases.some((b) => Math.abs(cx - b.x) < b.w && Math.abs(cz - b.z) < b.l)) continue;
     const f: Field = { cx, cz, w: 150 + rand() * 450, l: 150 + rand() * 450, rot: rand() * Math.PI, shade: Math.floor(rand() * 3) };
     if (heights && fieldCorners(f).some(([x, z]) => !onLowland(relief, x, z))) continue;
+    // desert: fields only where the river waters them
+    if (REGION.desert && !nearStrip(wet, cx, cz, IRRIGATED)) continue;
     fields.push(f);
   }
 
@@ -471,6 +482,25 @@ export function generateWorld(seed: number, terrain: TerrainKind = 'classic'): W
     }
   }
   return world;
+}
+
+/** How far either side of a desert river the land is watered: fields, farms and palms. */
+export const IRRIGATED = 1400;
+
+/** Palm groves in a belt along the desert river, on the grid cells the woods would use. */
+function palmGroves(f: Heightfield, seed: number, wet: Strip[], roads: Strip[], bases: Base[]): Uint8Array {
+  const out = new Uint8Array(f.n * f.n);
+  const r = rng(seed * 59 + 13);
+  for (let j = 0; j < f.n; j++) {
+    for (let i = 0; i < f.n; i++) {
+      const pick = r();
+      const x = f.x0 + (i + 0.5) * f.cell, z = f.z0 + (j + 0.5) * f.cell;
+      if (pick > 0.45 || !nearStrip(wet, x, z, 500) || nearStrip(wet, x, z, 70)) continue;
+      if (nearStrip(roads, x, z, 60) || bases.some((b) => Math.hypot(x - b.x, z - b.z) < (b.forward ? 400 : 650))) continue;
+      out[j * f.n + i] = 1;
+    }
+  }
+  return out;
 }
 
 /** A field's corners and centre, for checking it lies on level ground. */

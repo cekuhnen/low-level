@@ -24,6 +24,7 @@ import { grooves, inset, METAL, PAPER, PAPER_COLORS, paperBar, paperPage, plate,
 import { area, button } from '../ui/widgets';
 import type { App } from './app';
 import { bigText, cycle, DIM, LINE_NAMES, Menu, num, pilotLine } from './menu';
+import { REGION } from '../sim/region';
 
 
 // ------------------------------------------------------------------------------ title
@@ -43,7 +44,7 @@ export class TitleScreen extends Menu {
     bigText(g, 'LOW LEVEL', W / 2 + 2, 52, 4, PAL.black);
     bigText(g, 'LOW LEVEL', W / 2, 50, 4, PAL.yellow);
     g.text('AH-64A ATTACK HELICOPTER', W / 2, 90, PAL.white, 'bold', 'center');
-    g.text('WESTERN EUROPE', W / 2, 102, PAL.lightBlue, 'bold', 'center');
+    g.text(REGION.name, W / 2, 102, PAL.lightBlue, 'bold', 'center');
     area(this.hits, { x: 0, y: 0, w: W, h: H }, () => this.app.rosterScreen());
     if (this.blink) g.text('PRESS ANY KEY OR CLICK', W / 2, 150, PAL.white, 'bold', 'center');
     g.text('O PIXEL LOOK  -  V SOUND  -  P IN FLIGHT FOR CONTROLS', W / 2, 186, DIM, 'small', 'center');

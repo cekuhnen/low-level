@@ -41,7 +41,6 @@ interface ReliefRun {
 
 const reliefCache = new WeakMap<World, ReliefRun[]>();
 const forestCache = new WeakMap<World, ReliefRun[]>();
-const FOREST_MAP = '#1e6a24';
 
 /** Wooded cells as runs along each row, worked out once per world. */
 function forestRuns(world: World): ReliefRun[] {
@@ -111,7 +110,7 @@ function drawRelief(g: Gfx, world: World, v: MapView, quiet: boolean) {
   if (quiet) g.ctx.globalAlpha = 0.55;
   drawRuns(g, v, reliefRuns(world), (r) => RELIEF_COLS[r.band]);
   if (quiet) g.ctx.globalAlpha = 0.7;
-  drawRuns(g, v, forestRuns(world), () => FOREST_MAP);
+  drawRuns(g, v, forestRuns(world), () => PAL.forestMap);
   g.ctx.globalAlpha = 1;
 }
 
@@ -128,7 +127,7 @@ export function drawTerrainMap(g: Gfx, world: World, v: MapView, bg: string, qui
       g.poly(corners, fieldCol[f.shade]);
     }
     const lw = Math.max(0.6, Math.min(2, 30 / v.scale));
-    for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.river, lw * 1.3);
+    for (const r of world.rivers) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), r.dry ? PAL.wadiMap : PAL.river, lw * 1.3);
     for (const r of world.roads) g.polyline(r.pts.map(([x, z]) => toScreen(v, x, z)), PAL.road, lw);
     if (world.heights) drawRelief(g, world, v, quiet);
     for (const hill of world.hills) {
