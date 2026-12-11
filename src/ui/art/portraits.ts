@@ -4,10 +4,16 @@
 import type { Style } from '../../sim/scoring';
 import type { Gfx } from '../gfx';
 import type { Box } from '../widgets';
+import { artImage, PORTRAIT_IMAGES } from './images';
 
 const SKIN = '#e8a070', SKIN_LO = '#b87040', K = '#101010', HELM = '#b8b8c0', HELM_LO = '#707078';
 
 export function drawPortrait(g: Gfx, b: Box, style: Style) {
+  const painting = artImage(PORTRAIT_IMAGES[style]);
+  if (painting) {
+    g.ctx.drawImage(painting, b.x, b.y, b.w, b.h);
+    return;
+  }
   const p = (u: number, v: number): [number, number] => [b.x + u * b.w, b.y + v * b.h];
   const [cx] = p(0.5, 0);
   // shoulders and collar

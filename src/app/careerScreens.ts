@@ -10,6 +10,7 @@ import { UNIT_TYPES, type UnitKind } from '../sim/units';
 import { drawDutyPatch, type Duty } from '../ui/art/badges';
 import { drawIcon } from '../ui/art/icons';
 import { drawInsignia, drawMedal, drawRibbon } from '../ui/art/medals';
+import { artImage, CEREMONY_HEIGHT, CEREMONY_IMAGE, CEREMONY_MEDAL, CEREMONY_RIBBON, SHOW_TEMPLATE } from '../ui/art/images';
 import { drawPortrait } from '../ui/art/portraits';
 import { Gfx, H, W } from '../ui/gfx';
 import { PAPER, PAPER_COLORS, paperBar, paperPage, rule } from '../ui/theme';
@@ -406,7 +407,21 @@ export class DebriefScreen extends Menu {
 
 /** Our own scene: the decoration in its open case on the table, the flag behind it. */
 function drawCeremonyScene(g: Gfx, medal: Medal) {
-  const h = 118;
+  const h = CEREMONY_HEIGHT;
+  const painting = artImage(CEREMONY_IMAGE);
+  if (painting) g.ctx.drawImage(painting, 0, 0, W, h);
+  else drawCeremonyBackdrop(g, h);
+  drawMedal(g, CEREMONY_MEDAL, medal);
+  drawRibbon(g, CEREMONY_RIBBON, medal); // the ribbon bar in the tray
+  if (SHOW_TEMPLATE) {
+    g.frame(CEREMONY_MEDAL.x, CEREMONY_MEDAL.y, CEREMONY_MEDAL.w, CEREMONY_MEDAL.h, '#ff00ff', 0.6);
+    g.frame(CEREMONY_RIBBON.x, CEREMONY_RIBBON.y, CEREMONY_RIBBON.w, CEREMONY_RIBBON.h, '#ff00ff', 0.6);
+    g.frame(0, 0, W, h, '#ff00ff', 0.6);
+  }
+}
+
+/** The code-drawn room: wall, flag, table, the open case and the citation folder. */
+function drawCeremonyBackdrop(g: Gfx, h: number) {
   // wall and flag
   g.rect(0, 0, W, h, '#2a3450');
   for (let i = 0; i < 13; i++) g.rect(40, 6 + i * 6, 140, 6, i % 2 ? '#f0f0f0' : '#c82028');
@@ -426,8 +441,6 @@ function drawCeremonyScene(g: Gfx, medal: Medal) {
   g.poly([[182, 24], [278, 19], [281, 56], [180, 61]], '#20306a');
   g.poly([[170, 70], [292, 62], [300, 96], [166, 104]], '#1a1a20');
   g.poly([[176, 72], [288, 65], [294, 92], [172, 99]], '#2a3a80');
-  drawMedal(g, { x: 219, y: 22, w: 22, h: 37 }, medal);
-  drawRibbon(g, { x: 220, y: 78, w: 20, h: 7 }, medal); // the ribbon bar in the tray
   // citation folder
   g.poly([[70, 98], [140, 94], [146, 112], [72, 116]], '#e8e0c8');
   g.rect(84, 101, 44, 1, '#a09070');

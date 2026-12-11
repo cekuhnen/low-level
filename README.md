@@ -53,3 +53,15 @@ npm run dev
 ```
 
 Then open the address it prints.
+
+## Painting your own art
+
+Every picture is drawn by code, so the game needs no image files. You can swap in your own paintings: put a PNG in a `public/` folder and set its path in one line of code. If the file is missing, the game keeps the drawn version.
+
+| Picture | Size (logical pixels; paint at 4x) | Where to set the path |
+|---|---|---|
+| Cockpit, front / left / right | 320 x 200, window and centre screen transparent | `ART_IMAGES` in `src/ui/cockpitLayout.ts` |
+| Style portraits (regular, volunteer, hazardous) | 26 x 30 | `PORTRAIT_IMAGES` in `src/ui/art/images.ts` |
+| Medal ceremony | 320 x 118, leave the open case empty | `CEREMONY_IMAGE` in `src/ui/art/images.ts` |
+
+Paths are written without a leading slash, e.g. `'art/ceremony.png'` for `public/art/ceremony.png`. A logical pixel shows 1.2 times taller than it is wide. Add `?template` to the address to see guide boxes over the cockpit and the ceremony: anything inside them is drawn by the game.

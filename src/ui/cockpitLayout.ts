@@ -13,7 +13,7 @@
 // 2r wide and 2r/1.2 tall here.
 
 /**
- * Set any of these to a path under public/, e.g. '/cockpit/front.png', to use painted art
+ * Set any of these to a path under public/, e.g. 'cockpit/front.png', to use painted art
  * instead of code art for that view. Side views have no live slots apart from KEYPAD_DISPLAY.
  */
 export const ART_IMAGES: Record<'front' | 'left' | 'right', string | null> = { front: null, left: null, right: null };

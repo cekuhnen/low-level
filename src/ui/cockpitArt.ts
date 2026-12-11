@@ -4,6 +4,7 @@
 
 import { ART_IMAGES, AIRSPEED, ALTIMETER, ATTITUDE, BARS, BAR_SLOTS, CLOCK_BOX, COAMING, COMPASS, COMPASS_BOX, DAMAGE_STRIP, LAMP_BOX, LAMP_I, LAMP_R, MFD, MFD_SCREEN, MFD_TITLE, NAV_BOX, PILLARS, PLATE_MARGIN, STORES, THREAT, THREAT_BOX, TOP_BAR, VSI, type Dial, type Rect } from './cockpitLayout';
 import { Gfx, W, H, PIXEL_ASPECT } from './gfx';
+import { artUrl } from './art/images';
 
 export const ART = {
   pillarDark: '#0b0d0c',
@@ -378,7 +379,7 @@ export class CockpitArt {
       if (!src) continue;
       const img = new Image();
       img.onload = () => this.images.set(view, img);
-      img.src = src;
+      img.src = artUrl(src);
     }
   }
 
