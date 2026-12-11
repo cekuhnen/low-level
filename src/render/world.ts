@@ -178,6 +178,45 @@ function flirColor(base: THREE.Color, out: THREE.Color) {
   out.setRGB(0.02 + 0.1 * l, 0.05 + 0.32 * l, 0.03 + 0.12 * l);
 }
 
+/** How the stars show: not at all (day, the infrared camera), to the eye, or bright through goggles. */
+export type StarLook = 'off' | 'eye' | 'goggles';
+const STAR_COUNT = 1400;
+/** Metres: inside the nearest the cameras can be told to stop drawing (haze ends at 200 m past the view). */
+const STAR_RADIUS = 150;
+
+/**
+ * The night sky: points on a dome round the eye, drawn first and without depth so the ground, the
+ * hills and the haze in front of them all cover them. Most are faint, a few bright.
+ */
+function starField(): THREE.Points {
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const pos: number[] = [];
+  const col: number[] = [];
+  for (let i = 0; i < STAR_COUNT; i++) {
+    // even over the dome, down to just under the horizon (the eye sits above the ground)
+    const y = -0.04 + 1.04 * rand();
+    const a = rand() * Math.PI * 2;
+    const r = Math.sqrt(1 - y * y);
+    pos.push(Math.cos(a) * r * STAR_RADIUS, y * STAR_RADIUS, Math.sin(a) * r * STAR_RADIUS);
+    const b = 0.25 + 0.75 * rand() ** 4;
+    // a faint tint, some bluish, some warm
+    const t = rand() - 0.5;
+    col.push(b * (1 + 0.15 * t), b, b * (1 - 0.15 * t));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.PointsMaterial({ size: 1, sizeAttenuation: false, vertexColors: true, fog: false, depthTest: false, depthWrite: false });
+  // keep the look tinting off it: setStars sets its colour
+  m.userData.glow = true;
+  const p = new THREE.Points(g, m);
+  p.renderOrder = -1000;
+  p.frustumCulled = false;
+  p.visible = false;
+  return p;
+}
+
 export class WorldView {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(50, 3, 0.5, 30000);
@@ -190,6 +229,7 @@ export class WorldView {
   private sun = new THREE.DirectionalLight(0xffffff, 1.9);
   private background = new THREE.Color(PAL.sky);
   private rugged: boolean;
+  private stars = starField();
 
   constructor(world: World) {
     const scene = this.scene;
@@ -197,6 +237,7 @@ export class WorldView {
     this.rugged = !!world.heights;
     this.setVisibility(HAZE_FAR);
     scene.add(this.ambient);
+    scene.add(this.stars);
     const sun = this.sun;
     sun.position.set(-0.6, 1, 0.35);
     scene.add(sun);
@@ -376,6 +417,20 @@ export class WorldView {
     });
   }
 
+  /**
+   * Show the stars or not. `px` is buffer pixels per logical pixel: a star is a dot about half a
+   * logical pixel across when sharp, one pixel in retro mode. Goggles turn them green and brighter.
+   */
+  setStars(look: StarLook, px = 1) {
+    const s = this.stars;
+    s.visible = look !== 'off';
+    if (!s.visible) return;
+    const m = s.material as THREE.PointsMaterial;
+    m.size = Math.max(1, Math.round(px / 3));
+    if (look === 'goggles') m.color.setRGB(0.55, 1.6, 0.6);
+    else m.color.setRGB(0.6, 0.65, 0.8);
+  }
+
   /** Screen position (logical 320 x 200) of a world point in the main view, or null if behind. */
   project(p: [number, number, number]): [number, number] | null {
     const v = new THREE.Vector3(p[0], p[1], p[2]).project(this.camera);
@@ -408,5 +463,6 @@ export class WorldView {
     }
     const up = new THREE.Vector3(0, EYE_HEIGHT, 0).applyQuaternion(cam.quaternion);
     cam.position.set(h.x + up.x, h.y + up.y, h.z + up.z);
+    this.stars.position.copy(cam.position);
   }
 }

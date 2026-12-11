@@ -39,27 +39,37 @@ function cardBox(g: Gfx, x: number, y: number, w: number, h: number) {
   g.bevel(x, y, w, h, '#f0f0f0', PAL.white, PAL.grey);
 }
 
-const KEYS: [string, string][] = [
-  ['ARROWS', 'CYCLIC: PITCH AND ROLL'],
-  ['W / S', 'COLLECTIVE UP / DOWN'],
-  ['SHIFT', 'WITH W OR S: FAST'],
-  ['A D X', 'TAIL ROTOR LEFT / RIGHT / STOP'],
-  ['Z   L', 'HOVER HOLD / HEIGHT HOLD'],
-  ['1  2', 'PORT / STARBOARD ENGINE'],
-  ['3', 'ROTOR ENGAGE / DISENGAGE'],
-  ['SPACE', 'LOCK TARGET / FIRE'],
-  ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
-  ['T', 'STORE TARGET, SHIFT+T CLEAR'],
-  ['G', 'GROUND TEAM: LASE / STOP'],
-  ['J', 'SCOUT: GO FORWARD / MOVE'],
-  ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
-  ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
-  ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],
-  ['N  9  M', 'SCREEN PAGE / CAM-MAP / SECTOR MAP'],
-  ['H   U', 'FULL HUD VIEW / WINDOW HUD'],
-  ['V   O', 'SOUND / RETRO PIXELS'],
-  ['P ESC  I', 'PAUSE / DAMAGE REPORT'],
+/** The pause card's pages of keys; S steps through them and then the spotters page. */
+const KEY_PAGES: { title: string; keys: [string, string][] }[] = [
+  { title: 'FLYING', keys: [
+    ['ARROWS', 'CYCLIC: PITCH AND ROLL'],
+    ['W / S', 'COLLECTIVE UP / DOWN'],
+    ['SHIFT', 'WITH W OR S: FAST'],
+    ['A D X', 'TAIL ROTOR LEFT / RIGHT / STOP'],
+    ['Z   L', 'HOVER HOLD / HEIGHT HOLD'],
+    ['1  2', 'PORT / STARBOARD ENGINE'],
+    ['3', 'ROTOR ENGAGE / DISENGAGE'],
+    ['Q R E', 'LOOK LEFT / AHEAD / RIGHT'],
+    ['N  9  M', 'SCREEN PAGE / CAM-MAP / MAP'],
+    ['H   U', 'FULL HUD VIEW / WINDOW HUD'],
+    ['V  O  Y', 'SOUND / RETRO / NIGHT VISION'],
+    ['P ESC  I', 'PAUSE / DAMAGE REPORT'],
+  ] },
+  { title: 'COMBAT', keys: [
+    ['4 5 6 7', 'AIM-9 / FFR / HELLFIRE / GUN'],
+    ['SPACE', 'LOCK TARGET / FIRE'],
+    ['TAB', 'NEXT TARGET, SHIFT+TAB BACK'],
+    ['T', 'STORE TARGET, SHIFT+T CLEAR'],
+    ['F C  SHIFT', 'FLARE / CHAFF, SHIFT: JAMMER'],
+    ['G', 'SPOTTER: LASE / LASER OFF'],
+    ['J', 'SCOUT: GO FORWARD / MOVE'],
+  ] },
 ];
+/** Pages in all: the key pages and the spotters page. */
+export const PAUSE_PAGES = KEY_PAGES.length + 1;
+/** The card ends here, clear of the bottom of the screen. */
+const CARD_H = 156;
+const SETTINGS_Y = 125;
 
 export interface PauseInfo {
   realisticFlight: boolean;
@@ -69,8 +79,8 @@ export interface PauseInfo {
   autoFire: boolean;
   retro: boolean;
   sound: boolean;
-  /** The second page: how the ground team and the scout work. */
-  spotters?: boolean;
+  /** Which page: the keys pages, then how the ground team and the scout work. */
+  page?: number;
 }
 
 const SPOTTERS: [string, string[]][] = [
@@ -89,18 +99,18 @@ const SPOTTERS: [string, string[]][] = [
 
 /** Pause page two: the ground team and the scout helicopter. */
 function drawSpotters(g: Gfx) {
-  g.text('SPOTTERS: LASER FOR HELLFIRES', 160, 13, PAL.blue, 'big', 'center');
+  g.text(`SPOTTERS  ${PAUSE_PAGES}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
   let y = 26;
   for (const [title, lines] of SPOTTERS) {
     g.text(title, 30, y, PAL.darkRed, 'small');
     y += 7;
-    for (const l of lines) y += g.rich(l, 34, y, 240, PAL.black, { red: PAL.darkRed }, 'small') + 2;
-    y += 2;
+    for (const l of lines) y += g.rich(l, 34, y, 240, PAL.black, { red: PAL.darkRed }, 'small') + 1;
+    y += 1;
   }
-  g.rect(28, 177, 264, 1, PAL.grey);
-  g.text('S  BACK TO KEYS', 30, 180, PAL.blue);
-  g.text('P  CONTINUE', 200, 180, PAL.blue);
+  g.rect(28, SETTINGS_Y - 2 + 24, 264, 1, PAL.grey);
+  g.text('S  FIRST PAGE', 30, SETTINGS_Y + 25, PAL.blue);
+  g.text('P  CONTINUE', 200, SETTINGS_Y + 25, PAL.blue);
 }
 
 export function card(g: Gfx, x: number, y: number, w: number, h: number) {
@@ -108,18 +118,19 @@ export function card(g: Gfx, x: number, y: number, w: number, h: number) {
 }
 
 export function drawPause(g: Gfx, p: PauseInfo) {
-  cardBox(g, 20, 8, 280, 184);
-  if (p.spotters) {
+  cardBox(g, 20, 8, 280, CARD_H);
+  const page = KEY_PAGES[p.page ?? 0];
+  if (!page) {
     drawSpotters(g);
     return;
   }
-  g.text('LOW LEVEL - PAUSED', 160, 13, PAL.blue, 'big', 'center');
+  g.text(`PAUSED: ${page.title}  ${(p.page ?? 0) + 1}/${PAUSE_PAGES}`, 160, 13, PAL.blue, 'big', 'center');
   g.rect(28, 22, 264, 1, PAL.grey);
-  KEYS.forEach(([k, d], i) => {
+  page.keys.forEach(([k, d], i) => {
     g.text(k, 30, 26 + i * 8, PAL.darkRed);
     g.text(d, 110, 26 + i * 8, PAL.black);
   });
-  const y = Math.round(26 + KEYS.length * 8 + 3);
+  const y = SETTINGS_Y;
   g.rect(28, y - 2, 264, 1, PAL.grey);
   g.text(`F  FLIGHT: ${p.realisticFlight ? 'REALISTIC' : 'EASY'}`, 30, y + 1, PAL.blue);
   g.text(`G  LANDING: ${p.realisticLanding ? 'REALISTIC' : 'EASY'}`, 30, y + 9, PAL.blue);
@@ -127,7 +138,7 @@ export function drawPause(g: Gfx, p: PauseInfo) {
   g.text(`K  SIGHT: ${p.classicSight ? 'CLASSIC 1989' : 'MODERN'}`, 30, y + 25, PAL.blue);
   g.text('N  ABORT MISSION', 200, y + 1, PAL.blue);
   g.text('P  CONTINUE', 200, y + 9, PAL.blue);
-  g.text('S  SPOTTERS HELP', 200, y + 17, PAL.blue);
+  g.text('S  NEXT PAGE', 200, y + 17, PAL.blue);
   g.text(`B  GUN: ${p.autoFire ? 'AUTO' : 'BURST'}`, 200, y + 25, PAL.blue);
 }
 

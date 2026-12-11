@@ -16,7 +16,7 @@ Nothing to install. You need a keyboard.
 6. When the radio asks, press **3** to engage the rotor.
 7. Once the rotor is up to speed, hold **W** to raise the collective and lift off (**Shift + W** is faster).
 
-Press **P** in flight to pause and see the controls.
+Press **P** in flight to pause and see the controls; **S** turns the page.
 
 ## Controls
 
@@ -31,6 +31,9 @@ Press **P** in flight to pause and see the controls.
 | 3 | Rotor engage / disengage |
 | Space | Lock target / fire |
 | Tab | Next target (Shift + Tab: previous) |
+| T | Store the locked target (Shift + T: clear all) |
+| G | Spotter: lase / laser off |
+| J | Scout helicopter: go forward / move to a new station |
 | 4, 5, 6, 7 | AIM-9 / rockets / Hellfire / gun |
 | F / C | Flare / chaff (with Shift: jammer) |
 | Q / R / E | Look left / ahead / right |
@@ -41,7 +44,26 @@ Press **P** in flight to pause and see the controls.
 | I | Damage report (pauses) |
 | H / U | Full HUD view / window HUD |
 | V / O | Sound / retro pixel look |
-| P or Esc | Pause |
+| P or Esc | Pause: the keys, and S for the next page (flying, combat, spotters) |
+
+## Spotters
+
+Some missions give you a spotter with a laser designator, so your Hellfires can hit a target you can't see. Fire from behind a hill and never show yourself. The mission orders say which one you have, if any.
+
+**Ground team.** A small team dug in on high ground near the primary objective. On the map they're a blue box, with a green arc at the objective.
+
+- Press **G** and they lase your locked target if they can see it, else your first stored target, else the most dangerous armour in sight. Finding it takes 6–10 seconds; then the laser stays on for 25 seconds, moving to the next target after each kill. After that they need 40 seconds to move. **G** again turns the laser off.
+- With their laser on and no lock of your own, **Space** fires on their laser. Hold it to fire one after another.
+- In Realistic flight the missile only sees their laser spot if you fire from inside the green arc.
+- If they're spotted while lasing they get pinned down: kill the two enemies shooting at them within about 40 seconds, or the team is lost. A Hind nearby makes them go quiet until it leaves.
+
+**Scout helicopter (OH-58D).** It waits on the pad at home until you send it.
+
+- Press **J** and it flies low to a station near the primary, on the side facing you. The trip takes a couple of minutes, so send it early. When it arrives it stores up to 4 targets for you. **J** again moves it to a new station facing where you are now.
+- **G** lases, just as with the ground team. After each laser call it moves to a new spot by itself.
+- If spotted it takes a hit and moves. Nearby anti-aircraft guns and missiles hurt it in flight. A Hind that sees it hunts it: the scout runs to you, and you have about a minute to shoot the Hind down (the Sidewinder's job).
+
+Losing either one counts as losing one of your own units. For a summary in the game, pause and press **S** twice.
 
 ## Running it on your own computer
 

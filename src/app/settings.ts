@@ -18,6 +18,8 @@ export interface Settings extends FlightSettings {
   classicSight: boolean;
   /** Cannon fires as long as Space is held, not in bursts of 20 (B on the pause card). */
   autoFire: boolean;
+  /** By night the outside view is seen through night vision goggles (Y). */
+  nightVision: boolean;
   /** Day only, whatever the orders say, or night only (reality page). */
   timeOfDay: TimeOfDay;
   /** Clear skies always, or real weather that changes by mission (reality page). */
@@ -36,7 +38,7 @@ export interface Settings extends FlightSettings {
 export const DEFAULT_TERRAIN: TerrainKind = 'rugged';
 
 export function loadSettings(store: Pick<Storage, 'getItem'> = localStorage): Settings {
-  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, timeOfDay: 'orders', weather: 'real', training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
+  const d: Settings = { retro: false, sound: true, realisticFlight: false, realisticLanding: false, pedalMode: 'hold', hud: false, windowHud: true, classicSight: false, autoFire: false, nightVision: true, timeOfDay: 'orders', weather: 'real', training: false, region: 'europe', terrain: DEFAULT_TERRAIN };
   try {
     const saved = JSON.parse(store.getItem(KEY) ?? '{}');
     // before the orders chose day or night, a player who picked night always flew at night

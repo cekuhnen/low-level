@@ -69,6 +69,11 @@ export class Display {
     this.overlay.height = this.bufH;
   }
 
+  /** Buffer pixels per logical pixel, vertically: 1 in retro mode, about 6 when sharp. */
+  pixelSize(): number {
+    return this.bufH / H;
+  }
+
   /** Aspect ratio of a logical screen area as seen on screen. */
   aspect(area: Area): number {
     return ((area.w / W) * this.cssW) / ((area.h / H) * this.cssH);

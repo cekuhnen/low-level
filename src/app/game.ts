@@ -278,6 +278,12 @@ export class Game {
         this.radio(this.settings.sound ? 'SOUND ON' : 'SOUND OFF. V TURNS IT ON');
         continue;
       }
+      if (code === 'KeyY') {
+        this.settings.nightVision = !this.settings.nightVision;
+        this.save();
+        if (this.night) this.radio(this.settings.nightVision ? 'NIGHT VISION ON' : 'NIGHT VISION OFF. Y TURNS IT ON');
+        continue;
+      }
       if ((this.mode === 'flying' || this.mode === 'map') && SIM_KEYS.has(code)) {
         // F and C mean something else with Shift, judged at the moment of the press
         this.pendingEdges.push(shift && (code === 'KeyF' || code === 'KeyC' || code === 'KeyT') ? `Shift+${code}` : code);
@@ -816,7 +822,11 @@ export class Game {
     // screen pixels per unit of tan(angle) above the line of sight, for HUD symbols
     const full = 2 * Math.max(centre, 1 - centre);
     const pxPerTan = (full * FULL_SCREEN.h) / 2 / Math.tan((this.view.camera.fov * Math.PI) / 360);
-    this.view.setLook(this.night ? 'night' : 'day');
+    // by night the goggles show the outside in green, the stars bright; the cockpit is drawn over it as it is
+    const goggles = this.night && this.settings.nightVision;
+    const outside = this.night ? (goggles ? 'flir' : 'night') : 'day';
+    this.view.setLook(outside);
+    this.view.setStars(this.night ? (goggles ? 'goggles' : 'eye') : 'off', d.pixelSize());
     this.view.combat.sync(this.combat, this.view.camera.position);
     d.render3D(this.view.scene, this.view.camera, FULL_SCREEN);
     const targeting = this.targeting(pxPerTan);
@@ -828,11 +838,14 @@ export class Game {
       this.view.updateTads(seen ? unitCentre(seen) : null, seen ? UNIT_TYPES[seen.kind].radius : 0, d.aspect(MFD_SCREEN), id !== null ? this.view.combat.unitObject(id) : undefined);
       // by night the target camera sees in the infrared
       if (this.night) this.view.setLook('flir');
+      // the infrared camera sees no stars
+      this.view.setStars('off');
       d.renderInset(this.view.scene, this.view.tads, MFD_SCREEN);
-      if (this.night) this.view.setLook('night');
+      this.view.setLook(outside);
     }
     if (!hud && this.look === 0 && this.crtMode === 'down') {
       this.view.updateBelow(h.x, h.y, h.z, h.heading, d.aspect(MFD_SCREEN));
+      this.view.setStars('off');
       d.renderInset(this.view.scene, this.view.below, MFD_SCREEN);
     }
     const g = d.begin2D();
