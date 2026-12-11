@@ -188,6 +188,18 @@ const HIGHLAND: Land = {
 const LANDS: Record<RegionId, Land> = { europe: EUROPE, mideast: DESERT, seasia: JUNGLE, camerica: HIGHLAND };
 
 /** Repaint the land for a region. Build the world view after this; the maps follow at once. */
+/**
+ * Contrast of the infrared picture per region: the stretched brightness l (0 to 1, from linear
+ * colour, so most ground sits between 0.2 and 0.45) becomes mid + (l - mid) * gain. Central
+ * America's dark forest and dark rock sit close together, so its picture is spread out around
+ * the dark end of its terrain: forest goes darker, open slopes and ridges brighter.
+ */
+const FLIR_TONES: Record<RegionId, [number, number]> = { europe: [0.5, 1], mideast: [0.5, 1], seasia: [0.5, 1], camerica: [0.27, 2.5] };
+
+/** Shader uniforms (tiles.ts) and plain values (world.ts) for the current region's tone. */
+export const FLIR_TONE = { mid: { value: 0.5 }, gain: { value: 1 } };
+
 export function applyRegionPalette(id: RegionId) {
   Object.assign(PAL, LANDS[id]);
+  [FLIR_TONE.mid.value, FLIR_TONE.gain.value] = FLIR_TONES[id];
 }

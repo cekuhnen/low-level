@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { drapeMaterial } from './drape';
+import { FLIR_TONE } from './palette';
 
 /** Side of one tile, metres. */
 export const TILE = 4800;
@@ -23,14 +24,17 @@ export function flirAware<M extends THREE.Material>(m: M): M {
   m.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
     shader.uniforms.uFlir = flir;
+    shader.uniforms.uFlirMid = FLIR_TONE.mid;
+    shader.uniforms.uFlirGain = FLIR_TONE.gain;
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float uFlir;\nvoid main() {')
+      .replace('void main() {', 'uniform float uFlir;\nuniform float uFlirMid;\nuniform float uFlirGain;\nvoid main() {')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         // same mapping as flirColor() in world.ts
         if (uFlir > 0.5) {
           float l = sqrt(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)));
+          l = clamp(uFlirMid + (l - uFlirMid) * uFlirGain, 0.0, 1.0);
           diffuseColor.rgb = vec3(0.02 + 0.10 * l, 0.05 + 0.32 * l, 0.03 + 0.12 * l);
         }`,
       );

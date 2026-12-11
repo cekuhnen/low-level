@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { frameModel } from './tadsFrame';
-import { PAL } from './palette';
+import { FLIR_TONE, PAL } from './palette';
 import type { Heli } from '../sim/flight';
 import { CombatView, EYE_LAYER } from './combatView';
 import type { Strip, World, XZ, Building } from '../sim/terrain';
@@ -172,7 +172,9 @@ function tint(m: THREE.Material, look: Look) {
  * shader in tiles.ts does the same for colours per vertex). Warm things are FLIR_HOT instead.
  */
 function flirColor(base: THREE.Color, out: THREE.Color) {
-  const l = Math.sqrt(0.3 * base.r + 0.59 * base.g + 0.11 * base.b);
+  const raw = Math.sqrt(0.3 * base.r + 0.59 * base.g + 0.11 * base.b);
+  // the region's contrast (palette.ts)
+  const l = Math.min(1, Math.max(0, FLIR_TONE.mid.value + (raw - FLIR_TONE.mid.value) * FLIR_TONE.gain.value));
   out.setRGB(0.02 + 0.1 * l, 0.05 + 0.32 * l, 0.03 + 0.12 * l);
 }
 
