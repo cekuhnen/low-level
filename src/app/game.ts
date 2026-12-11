@@ -9,7 +9,7 @@ import {
   createCombat, eyePos, hellfireStatus, noseAngles, rangeTo, rocketCue, weaponAccuracy, stepCombat, TADS_RANGE, threatPicture, unitCentre, type Combat, type CombatInput, type Weapon,
 } from '../sim/combat';
 import { threatOf, unitName, UNIT_TYPES } from '../sim/units';
-import { MFD_SCREEN, MFD_TITLE } from '../ui/cockpitLayout';
+import { MFD_SCREEN, MFD_TITLE, WINDOW_HUD_AREA } from '../ui/cockpitLayout';
 import { PIXEL_ASPECT } from '../ui/gfx';
 import { createHeli, noControls, stepHeli, type Env, type Heli } from '../sim/flight';
 import { KT } from '../sim/math';
@@ -822,13 +822,22 @@ export class Game {
     // screen pixels per unit of tan(angle) above the line of sight, for HUD symbols
     const full = 2 * Math.max(centre, 1 - centre);
     const pxPerTan = (full * FULL_SCREEN.h) / 2 / Math.tan((this.view.camera.fov * Math.PI) / 360);
-    // by night the goggles show the outside in green, the stars bright; the cockpit is drawn over it as it is
+    // by night, night vision shows the outside in green with bright stars: over the whole screen
+    // in the HUD view, in the cockpit only in the window HUD's area looking ahead
     const goggles = this.night && this.settings.nightVision;
-    const outside = this.night ? (goggles ? 'flir' : 'night') : 'day';
+    const fullGoggles = goggles && hud;
+    const windowGoggles = goggles && !hud && this.look === 0;
+    const outside = this.night ? (fullGoggles ? 'flir' : 'night') : 'day';
     this.view.setLook(outside);
-    this.view.setStars(this.night ? (goggles ? 'goggles' : 'eye') : 'off', d.pixelSize());
+    this.view.setStars(this.night ? (fullGoggles ? 'goggles' : 'eye') : 'off', d.pixelSize());
     this.view.combat.sync(this.combat, this.view.camera.position);
     d.render3D(this.view.scene, this.view.camera, FULL_SCREEN);
+    if (windowGoggles) {
+      this.view.setLook('flir');
+      this.view.setStars('goggles', d.pixelSize());
+      d.renderClipped(this.view.scene, this.view.camera, FULL_SCREEN, WINDOW_HUD_AREA);
+      this.view.setLook(outside);
+    }
     const targeting = this.targeting(pxPerTan);
     const cb = this.combat;
     // the camera follows the lock, or else shows what Space would lock

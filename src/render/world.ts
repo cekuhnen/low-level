@@ -217,6 +217,60 @@ function starField(): THREE.Points {
   return p;
 }
 
+/** Where the moon hangs: low in the west-south-west (bearing 240, 12 degrees up), in the window. */
+const MOON_DIR = new THREE.Vector3(-0.845, 0.208, 0.493).normalize();
+/** The night light comes from the moon's side, but from higher up, so slopes away from it still read. */
+const MOON_LIGHT = new THREE.Vector3(-0.845, 0.8, 0.493);
+/** Degrees across: four times the real moon, so it reads on a 320 x 200 screen. */
+const MOON_SIZE = 2.2;
+/** Day light comes from high up; at night the light comes from the moon. */
+const SUN_DIR = new THREE.Vector3(-0.6, 1, 0.35);
+
+/** A waning gibbous moon: lit disc, a few darker seas, the shadowed edge on the left. */
+function moonTexture(): THREE.Texture {
+  const n = 64;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d')!;
+  const r = n / 2 - 2;
+  g.translate(n / 2, n / 2);
+  g.fillStyle = '#f4f2e6';
+  g.beginPath();
+  g.arc(0, 0, r, 0, Math.PI * 2);
+  g.fill();
+  // seas
+  g.fillStyle = 'rgba(120, 125, 135, 0.45)';
+  for (const [x, y, s] of [[-0.25, -0.3, 0.28], [0.2, -0.15, 0.22], [0.05, 0.25, 0.3], [-0.35, 0.2, 0.16], [0.35, 0.3, 0.12]]) {
+    g.beginPath();
+    g.ellipse(x * r, y * r, s * r, s * r * 0.8, x * 2, 0, Math.PI * 2);
+    g.fill();
+  }
+  // the unlit part: an ellipse from the left limb, cut out so the sky shows through
+  g.globalCompositeOperation = 'destination-out';
+  g.beginPath();
+  g.arc(0, 0, r + 1, Math.PI / 2, (Math.PI * 3) / 2);
+  g.ellipse(0, 0, r * 0.45, r + 1, 0, -Math.PI / 2, Math.PI / 2, true);
+  g.fillStyle = 'rgba(0, 0, 0, 0.92)';
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** The moon, a child of the star dome so it moves and hides with it. */
+function moonSprite(): THREE.Sprite {
+  const m = new THREE.SpriteMaterial({ map: moonTexture(), fog: false, depthTest: false, depthWrite: false, transparent: true });
+  m.userData.glow = true;
+  const s = new THREE.Sprite(m);
+  const d = STAR_RADIUS * 0.9;
+  s.position.copy(MOON_DIR).multiplyScalar(d);
+  const size = 2 * d * Math.tan((MOON_SIZE * Math.PI) / 360);
+  s.scale.set(size, size, 1);
+  s.renderOrder = -999;
+  s.frustumCulled = false;
+  return s;
+}
+
 export class WorldView {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(50, 3, 0.5, 30000);
@@ -230,6 +284,7 @@ export class WorldView {
   private background = new THREE.Color(PAL.sky);
   private rugged: boolean;
   private stars = starField();
+  private moon = moonSprite();
 
   constructor(world: World) {
     const scene = this.scene;
@@ -238,8 +293,9 @@ export class WorldView {
     this.setVisibility(HAZE_FAR);
     scene.add(this.ambient);
     scene.add(this.stars);
+    this.stars.add(this.moon);
     const sun = this.sun;
-    sun.position.set(-0.6, 1, 0.35);
+    sun.position.copy(SUN_DIR);
     scene.add(sun);
 
     const add = (geo: THREE.BufferGeometry, { m, order }: { m: THREE.Material; order: number }) => {
@@ -406,6 +462,7 @@ export class WorldView {
     this.ambient.color.set(col);
     this.sun.intensity = sun;
     this.sun.color.set(col);
+    this.sun.position.copy(look === 'day' ? SUN_DIR : MOON_LIGHT);
     this.background.set(look === 'night' ? NIGHT_SKY : look === 'flir' ? FLIR_SKY : PAL.sky);
     // the haze takes the colour of the sky behind it
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.background);
@@ -427,8 +484,14 @@ export class WorldView {
     if (!s.visible) return;
     const m = s.material as THREE.PointsMaterial;
     m.size = Math.max(1, Math.round(px / 3));
-    if (look === 'goggles') m.color.setRGB(0.55, 1.6, 0.6);
-    else m.color.setRGB(0.6, 0.65, 0.8);
+    const moon = this.moon.material;
+    if (look === 'goggles') {
+      m.color.setRGB(0.55, 1.6, 0.6);
+      moon.color.setRGB(0.75, 1, 0.75);
+    } else {
+      m.color.setRGB(0.6, 0.65, 0.8);
+      moon.color.setRGB(0.85, 0.87, 0.92);
+    }
   }
 
   /** Screen position (logical 320 x 200) of a world point in the main view, or null if behind. */

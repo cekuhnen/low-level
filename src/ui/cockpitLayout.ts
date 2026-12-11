@@ -44,6 +44,12 @@ export const PILLARS: [number, number, number, number][] = [
   [266, 8, 276, 0],
 ];
 export const COAMING = { y: 116, sideY: 150, inner: 50, lip: 9 };
+/**
+ * The window HUD's area, from under the top bar down to the coaming, wide enough for the
+ * airspeed and altitude boxes. By night with night vision on, the infrared picture shows here
+ * only, and the rest of the window stays dark.
+ */
+export const WINDOW_HUD_AREA: Rect = { x: 68, y: TOP_BAR.y + TOP_BAR.h, w: 184, h: COAMING.y - TOP_BAR.y - TOP_BAR.h };
 
 // ---- columns (x ranges), left to right
 //   wing 4-38 | bars & compass 42-80 | dials 82-120 | centre screen 121-199 | dials 200-238 | threat & nav 240-278 | wing 282-316

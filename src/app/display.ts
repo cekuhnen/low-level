@@ -114,6 +114,23 @@ export class Display {
     r.render(scene, camera);
   }
 
+  /**
+   * Draw the scene again, as laid out for `view`, but only inside `clip` (the window HUD's
+   * infrared picture over the plain night view). The picture lines up with what is under it.
+   */
+  renderClipped(scene: THREE.Scene, camera: THREE.Camera, view: Area, clip: Area) {
+    const r = this.renderer;
+    const sx = this.bufW / W;
+    const sy = this.bufH / H;
+    const vh = Math.ceil(view.h * sy);
+    r.setViewport(Math.floor(view.x * sx), this.bufH - Math.floor(view.y * sy) - vh, Math.ceil(view.w * sx), vh);
+    const ch = Math.ceil(clip.h * sy);
+    r.setScissor(Math.floor(clip.x * sx), this.bufH - Math.floor(clip.y * sy) - ch, Math.ceil(clip.w * sx), ch);
+    r.setScissorTest(true);
+    r.clear();
+    r.render(scene, camera);
+  }
+
   clear3D() {
     const r = this.renderer;
     r.setScissorTest(false);
