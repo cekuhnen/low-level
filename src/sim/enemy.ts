@@ -29,7 +29,7 @@ import type { Combat, Vec3 } from './combat';
 import type { Heli } from './flight';
 import { hitHeli, SYS, SYSTEMS } from './damage';
 import { clamp, G, KT } from './math';
-import { inTreeCover, terrainHeight, type World } from './terrain';
+import { inTreeCover, solidHeight, terrainHeight, type World } from './terrain';
 import { THREATS, threatOf, UNIT_TYPES, type Seeker, type Unit } from './units';
 import { add, dot, len, norm, segmentSphere, sub, turnToward } from './vec';
 
@@ -460,7 +460,7 @@ function stepEnemyRounds(c: Combat, h: Heli, world: World, dt: number) {
         }
       }
     }
-    if (p1[1] <= terrainHeight(world, p1[0], p1[2])) continue;
+    if (p1[1] <= solidHeight(world, p1[0], p1[2])) continue;
     r.p = p1;
     if (r.life > 0) keep.push(r);
   }
@@ -495,7 +495,7 @@ function stepEnemyMissiles(c: Combat, h: Heli, world: World, dt: number) {
     }
     m.closest = Math.min(m.closest, nd);
     const passed = m.closest < 200 && nd > m.closest + 40;
-    if (m.p[1] <= terrainHeight(world, m.p[0], m.p[2]) || m.life <= 0 || passed) {
+    if (m.p[1] <= solidHeight(world, m.p[0], m.p[2]) || m.life <= 0 || passed) {
       c.blasts.push({ kind: 'dud', p: [...m.p] as Vec3, age: 0, life: 0.4 });
       continue;
     }

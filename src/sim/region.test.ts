@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { World } from './terrain';
-import { createCombat } from './combat';
+import { createCombat, lineOfSight } from './combat';
 import { generateMission } from './mission';
 import { REGION, REGIONS, setRegion } from './region';
 import { nearStrip } from './scenery';
-import { CAMP_CLEARING, forestAt, generateWorld, groundAt, IRRIGATED, terrainHeight } from './terrain';
+import { CAMP_CLEARING, forestAt, generateWorld, groundAt, IRRIGATED, solidHeight, terrainHeight, TREE_H } from './terrain';
 import { inForest } from './heightfield';
 import { threatOf, THREATS, unitName } from './units';
 
@@ -272,5 +272,45 @@ describe('camps and trails in the woods', () => {
       expect(w.camps ?? []).toEqual([]);
       expect(w.trails ?? []).toEqual([]);
     }
+  });
+});
+
+describe('the trees block sight and fire', () => {
+  afterAll(() => setRegion('europe'));
+
+  for (const terrain of ['rugged', 'classic'] as const) {
+    it(`${terrain}: a camp is hidden from low down beyond the trees, seen from above`, () => {
+      setRegion('seasia');
+      const w = generateWorld(1966, terrain);
+      let hidden = 0, seen = 0;
+      for (const c of w.camps!) {
+        const at: [number, number, number] = [c.x, terrainHeight(w, c.x, c.z) + 1.5, c.z];
+        // from right above the clearing, always in sight
+        if (lineOfSight(w, [c.x + 40, at[1] + 300, c.z], at)) seen++;
+        // skimming the canopy 600 m out, with woods between: hidden
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const x = c.x + Math.sin(a) * 600, z = c.z - Math.cos(a) * 600;
+          const mid = [0.4, 0.5, 0.6].every((t) => forestAt(w, c.x + (x - c.x) * t, c.z + (z - c.z) * t));
+          // (from higher ground you would look down over the trees)
+          if (!mid || forestAt(w, x, z) || Math.abs(terrainHeight(w, x, z) - terrainHeight(w, c.x, c.z)) > 3) continue;
+          expect(lineOfSight(w, [x, terrainHeight(w, x, z) + 5, z], at)).toBe(false);
+          hidden++;
+        }
+      }
+      expect(seen).toBe(w.camps!.length);
+      expect(hidden).toBeGreaterThan(0);
+    });
+  }
+
+  it('the canopy is solid to shot; open ground is not raised', () => {
+    setRegion('seasia');
+    const w = generateWorld(1966, 'rugged');
+    const c = w.camps![0];
+    expect(solidHeight(w, c.x, c.z)).toBe(terrainHeight(w, c.x, c.z));
+    const f = w.heights!;
+    const k = f.forest!.indexOf(1);
+    const x = f.x0 + ((k % f.n) + 0.5) * f.cell, z = f.z0 + (Math.floor(k / f.n) + 0.5) * f.cell;
+    expect(solidHeight(w, x, z)).toBe(terrainHeight(w, x, z) + TREE_H);
   });
 });

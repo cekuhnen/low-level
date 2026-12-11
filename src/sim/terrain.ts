@@ -269,6 +269,16 @@ export function onLowland(world: World, x: number, z: number): boolean {
   return fieldValue(f, f.rise, x, z) < 4 && Math.hypot(s.gx, s.gz) < 0.14 && !inForest(f, x, z);
 }
 
+/**
+ * The top of whatever is solid at (x, z): the ground, or the canopy where there are woods.
+ * Sight and shot stop here: nobody sees or hits anything through the trees.
+ */
+export function solidHeight(world: World, x: number, z: number): number {
+  const h = terrainHeight(world, x, z);
+  const w = woodsOf(world);
+  return w && inForest(w, x, z) ? h + TREE_H : h;
+}
+
 /** Is (x, z) in woodland? On CLASSIC only in the jungle and highland regions. */
 export function forestAt(world: World, x: number, z: number): boolean {
   const w = woodsOf(world);

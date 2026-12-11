@@ -43,7 +43,7 @@
 
 import type { Heli } from './flight';
 import { DEG, G, rng } from './math';
-import { terrainHeight, type World } from './terrain';
+import { solidHeight, type World } from './terrain';
 import { add, dot, len, norm, segmentSphere, sub, turnToward, type Vec3 } from './vec';
 import { applyDamage, createDamage, SYS, type Damage } from './damage';
 import { BASE_SKILL, createThreatStates, decoyMissiles, stepEnemies, type EnemyMissile, type Skill, type ThreatState } from './enemy';
@@ -373,7 +373,7 @@ function inGimbal(h: Heli, d: Vec3): boolean {
   return Math.abs(a.az) <= GIMBAL_AZ && a.el <= GIMBAL_UP && a.el >= -GIMBAL_DOWN;
 }
 
-/** True when no hill stands between the two points. */
+/** True when no hill or wood stands between the two points. */
 export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
   const d = len(sub(b, a));
   const n = Math.ceil(d / 40);
@@ -382,7 +382,7 @@ export function lineOfSight(world: World, a: Vec3, b: Vec3): boolean {
     const x = a[0] + (b[0] - a[0]) * t;
     const y = a[1] + (b[1] - a[1]) * t;
     const z = a[2] + (b[2] - a[2]) * t;
-    if (terrainHeight(world, x, z) > y + 0.5) return false;
+    if (solidHeight(world, x, z) > y + 0.5) return false;
   }
   return true;
 }
@@ -490,7 +490,7 @@ function sightPoint(c: Combat, h: Heli, world: World): Vec3 {
   }
   for (let r = 50; r <= SIGHT_RANGE; r += 25) {
     const q = add(eye, nose.fwd, r);
-    if (q[1] <= terrainHeight(world, q[0], q[2])) return q;
+    if (q[1] <= solidHeight(world, q[0], q[2])) return q;
   }
   return add(eye, nose.fwd, SIGHT_RANGE);
 }
@@ -957,7 +957,8 @@ function stepRounds(c: Combat, world: World, dt: number) {
       damage(c, hit.u, 'round', 1);
       continue;
     }
-    const ground = terrainHeight(world, p1[0], p1[2]);
+    // the canopy stops a round or a missile as the ground does
+    const ground = solidHeight(world, p1[0], p1[2]);
     if (p1[1] <= ground) {
       if (c.rand() < 0.4) blast(c, 'dust', [p1[0], ground, p1[2]]);
       continue;
@@ -989,7 +990,8 @@ function stepMissiles(c: Combat, world: World, dt: number) {
       const t = c.units[m.target];
       if (t.alive && len(sub(unitCentre(t), p1)) < SIDEWINDER_FUSE) hit = { u: t, p: p1 };
     }
-    const ground = terrainHeight(world, p1[0], p1[2]);
+    // the canopy stops a round or a missile as the ground does
+    const ground = solidHeight(world, p1[0], p1[2]);
     if (hit || p1[1] <= ground) {
       const at: Vec3 = hit ? hit.p : [p1[0], ground, p1[2]];
       explode(c, m, at, hit?.u ?? null);
