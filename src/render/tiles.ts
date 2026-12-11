@@ -28,9 +28,10 @@ export function flirAware<M extends THREE.Material>(m: M): M {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        // same mapping as flirColor() in world.ts
         if (uFlir > 0.5) {
-          float l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-          diffuseColor.rgb = vec3(0.03 + 0.08 * l, 0.07 + 0.22 * l, 0.04 + 0.1 * l);
+          float l = sqrt(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)));
+          diffuseColor.rgb = vec3(0.02 + 0.10 * l, 0.05 + 0.32 * l, 0.03 + 0.12 * l);
         }`,
       );
   };

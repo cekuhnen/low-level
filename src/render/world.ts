@@ -162,10 +162,17 @@ function tint(m: THREE.Material, look: Look) {
     // lit materials are darkened by the lights; unlit ones by hand
     if (m.type === 'MeshBasicMaterial') mat.color.multiply(NIGHT_TINT);
   } else if (m.userData.hot) mat.color.copy(FLIR_HOT);
-  else {
-    const l = 0.3 * base.r + 0.59 * base.g + 0.11 * base.b;
-    mat.color.setRGB(0.03 + 0.08 * l, 0.07 + 0.22 * l, 0.04 + 0.1 * l);
-  }
+  else flirColor(base, mat.color);
+}
+
+/**
+ * The infrared picture of a cold surface: brightness to green. The square root stretches the
+ * dark end, where fields, woods and roads all sit, so the terrain still reads at night (the
+ * shader in tiles.ts does the same for colours per vertex). Warm things are FLIR_HOT instead.
+ */
+function flirColor(base: THREE.Color, out: THREE.Color) {
+  const l = Math.sqrt(0.3 * base.r + 0.59 * base.g + 0.11 * base.b);
+  out.setRGB(0.02 + 0.1 * l, 0.05 + 0.32 * l, 0.03 + 0.12 * l);
 }
 
 export class WorldView {
