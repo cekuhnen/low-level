@@ -46,6 +46,27 @@ Press **P** in flight to pause and see the controls; **S** turns the page.
 | V / O | Sound / retro pixel look |
 | P or Esc | Pause: the keys, and S for the next page (flying, combat, spotters) |
 
+### Controller
+
+Any controller with the standard layout works (Xbox, PlayStation and most others on a Mac, in Chrome or Safari). Press a button to wake it. The keyboard keeps working beside it.
+
+| Button | Action |
+|---|---|
+| Right stick | Cyclic: pitch and roll |
+| Left stick | Up / down: collective. Left / right: tail rotor |
+| RT / LT | Lock target and fire / next target |
+| RB / LB | Next weapon / store the locked target |
+| A / B | Chaff / flare |
+| X | Hover hold |
+| Y | Height hold. On the ground: start engines, then engage rotor, then shut down |
+| L3 / R3 (click the sticks) | Spotter laser / scout helicopter |
+| D-pad | Look left / ahead / right; down turns the centre screen page |
+| Back | Sector map (the right stick moves the INS cross) |
+| Start | Pause (RB: next page; the first page shows these buttons) |
+| In menus | Either stick moves a pointer, A picks, B goes back, D-pad moves |
+
+The countersign still needs the keyboard.
+
 **Sidestep.** In Realistic flight, bank left or right from a hover and the helicopter slides sideways while the nose stays put. Use it to peek out around a hilltop, fire, and slip back into cover. Level the cyclic and bank briefly the other way to stop the slide. In Easy flight, left and right always make a banked turn.
 
 ## Spotters

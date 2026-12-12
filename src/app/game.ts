@@ -34,9 +34,10 @@ import {
 import { clamp } from '../sim/math';
 import { drawCockpit, VIEW_CENTRE_Y, type CockpitState, type TargetMark, type Targeting } from '../ui/cockpit';
 import { drawHud } from '../ui/hud';
-import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAUSE_PAGES } from '../ui/screens';
+import { drawChallenge, drawDamage, drawLanded, drawPause, drawResult, drawSectorMap, PAD_PAGE, PAUSE_PAGES } from '../ui/screens';
 import { sectorView } from '../ui/sectormap';
 import { Hits } from '../ui/widgets';
+import { collectiveRate, mixAxis, type PadMode } from './gamepad';
 import { toWorld, troopsFrom } from '../ui/mapdraw';
 
 const STEP = 1 / 60;
@@ -151,6 +152,38 @@ export class Game {
   private get settings() {
     return this.ctx.settings;
   }
+
+  /** What the pad's buttons do: fly in the air and on the map, menus on the cards, nothing while typing. */
+  padMode(): PadMode {
+    if (this.mode === 'flying' || this.mode === 'map') return 'flight';
+    if (this.mode === 'challenge') return 'none';
+    return 'gameMenu';
+  }
+
+  /** A prompt naming the key, or the pad button when the pad is in use. */
+  private hint(key: string, pad: string): string {
+    return this.input.padActive ? pad : key;
+  }
+
+  /** Pad Y: height hold in the air; on the ground the next start-up step, or shut-down. */
+  private padY() {
+    const h = this.heli;
+    if (!h.onGround || h.crashed) return ['KeyL'];
+    if (!h.engOn[0] || !h.engOn[1]) return [...(h.engOn[0] ? [] : ['Digit1']), ...(h.engOn[1] ? [] : ['Digit2'])];
+    if (!h.rotorEngaged) return ['Digit3'];
+    return ['Digit3', 'Digit1', 'Digit2'];
+  }
+
+  /** Pad RB: the next weapon that has stores left, in the 4 to 7 key order. */
+  private padWeapon(): string {
+    const order = ['Digit4', 'Digit5', 'Digit6', 'Digit7'];
+    const now = order.findIndex((k) => WEAPON_KEYS[k] === this.combat.selected);
+    for (let i = 1; i <= order.length; i++) {
+      const k = order[(now + i) % order.length];
+      if (this.combat.stores[WEAPON_KEYS[k]] > 0) return k;
+    }
+    return order[(now + 1) % order.length];
+  }
   private get display() {
     return this.ctx.display;
   }
@@ -220,7 +253,7 @@ export class Game {
     this.clearance = createClearance(this.world);
     this.challengeBase = -1;
     this.flown = false;
-    this.radio('PRESS 1 AND 2 TO START ENGINES');
+    this.radio(this.hint('PRESS 1 AND 2 TO START ENGINES', 'PRESS Y TO START ENGINES'));
   }
 
   private radio(msg: string) {
@@ -247,8 +280,19 @@ export class Game {
   // ---------------------------------------------------------------- input
 
   private handleKeys() {
-    for (const { code, char, shift } of this.input.takeKeys()) {
+    for (const key of this.input.takeKeys()) {
+      const { char, shift } = key;
+      let code = key.code;
       this.sound.start();
+      if (code === 'PadWeapon') code = this.padWeapon();
+      if (code === 'PadY') {
+        const codes = this.padY();
+        if (codes[0] === 'KeyL') code = 'KeyL';
+        else {
+          if (this.mode === 'flying') this.pendingEdges.push(...codes);
+          continue;
+        }
+      }
       // the challenge takes typed letters, so no other key works while it is open
       if (this.mode === 'challenge') {
         this.challengeKey(code, char);
@@ -393,7 +437,7 @@ export class Game {
       this.serviceNote = back > 0 ? `REPAIRED IN ${REPAIR_MINUTES} MIN. ENEMY REINFORCED` : `REPAIRED IN ${REPAIR_MINUTES} MINUTES`;
     } else if (code === 'Digit4' || code === 'Escape') {
       this.mode = 'flying';
-      this.radio('PRESS 1 AND 2 TO START ENGINES');
+      this.radio(this.hint('PRESS 1 AND 2 TO START ENGINES', 'PRESS Y TO START ENGINES'));
     } else if (code === 'Digit5') {
       const base = this.landedBase >= 0 ? this.world.bases[this.landedBase] : undefined;
       this.ending = this.serviceable ? 'base' : 'field';
@@ -414,7 +458,7 @@ export class Game {
   private pause() {
     this.pausedFrom = this.mode;
     this.mode = 'paused';
-    this.pausePage = 0;
+    this.pausePage = this.input.padActive ? PAD_PAGE : 0;
   }
 
   /** The systems damage page in flight, with the sim held still until it is closed. */
@@ -444,6 +488,11 @@ export class Game {
   // ---------------------------------------------------------------- update
 
   update(dt: number) {
+    if (this.input.padConnected) {
+      const h = this.heli;
+      this.radio(h.onGround && !h.engOn[0] && !h.engOn[1] ? 'CONTROLLER ON. PRESS Y TO START ENGINES' : `${this.input.padConnected.toUpperCase().slice(0, 28)} CONNECTED`);
+      this.input.padConnected = null;
+    }
     this.handleKeys();
     this.flash = Math.max(0, this.flash - dt * 1.5);
     this.clock += dt;
@@ -461,6 +510,9 @@ export class Game {
       if (i.held('ArrowRight')) this.insX += sp;
       if (i.held('ArrowUp')) this.insZ -= sp;
       if (i.held('ArrowDown')) this.insZ += sp;
+      // and with the pad's right stick
+      this.insX += i.axes.cyclicX * sp;
+      this.insZ -= i.axes.cyclicY * sp;
       this.insX = clamp(this.insX, -HALF, HALF);
       this.insZ = clamp(this.insZ, -HALF, HALF);
     }
@@ -486,12 +538,13 @@ export class Game {
     const c = noControls();
     const i = this.input;
     if (this.mode === 'flying') {
-      c.stickY = (i.held('ArrowUp') ? 1 : 0) - (i.held('ArrowDown') ? 1 : 0);
-      c.stickX = (i.held('ArrowRight') ? 1 : 0) - (i.held('ArrowLeft') ? 1 : 0);
+      c.stickY = mixAxis((i.held('ArrowUp') ? 1 : 0) - (i.held('ArrowDown') ? 1 : 0), i.axes.cyclicY);
+      c.stickX = mixAxis((i.held('ArrowRight') ? 1 : 0) - (i.held('ArrowLeft') ? 1 : 0), i.axes.cyclicX);
     }
     const rate = i.shift ? COLLECTIVE_FAST : COLLECTIVE_SLOW;
-    c.collective = ((i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0)) * rate * STEP;
-    if (this.mode === 'flying') c.pedalHold = (i.held('KeyD') ? 1 : 0) - (i.held('KeyA') ? 1 : 0);
+    const keyLever = (i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0);
+    c.collective = keyLever !== 0 ? keyLever * rate * STEP : collectiveRate(i.axes.collective, COLLECTIVE_FAST) * STEP;
+    if (this.mode === 'flying') c.pedalHold = mixAxis((i.held('KeyD') ? 1 : 0) - (i.held('KeyA') ? 1 : 0), i.axes.pedal);
     for (const code of edges) {
       if (code === 'KeyA') c.pedalLeft++;
       if (code === 'KeyD') c.pedalRight++;
@@ -511,7 +564,7 @@ export class Game {
       } else {
         // W and S set the height: a tap moves it 10 ft, holding the key runs it up or down
         const tap = edges.filter((e) => e === 'KeyW').length - edges.filter((e) => e === 'KeyS').length;
-        const run = (i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0);
+        const run = mixAxis((i.held('KeyW') ? 1 : 0) - (i.held('KeyS') ? 1 : 0), i.axes.collective);
         nudgeHeightHold(this.heightHold, tap * 10 * FT + run * 12 * STEP);
         c.collective = heightHoldCollective(this.heightHold, this.world, h, this.settings, STEP);
       }
@@ -594,7 +647,7 @@ export class Game {
       h.roll = 0;
       h.vx = h.vy = h.vz = 0;
       this.flash = 0.6;
-      this.radio('TRAINING: CRASH FORGIVEN. W TO LIFT OFF');
+      this.radio(this.hint('TRAINING: CRASH FORGIVEN. W TO LIFT OFF', 'TRAINING: CRASH FORGIVEN. LIFT OFF'));
     }
   }
 
@@ -629,15 +682,15 @@ export class Game {
     if (ev.liftoff && this.tutorial < 3) {
       this.tutorial = 3;
       this.liftoffAt = h.time;
-      this.radio('ARROWS FLY. A D TAIL ROTOR. M FOR MAP');
+      this.radio(this.hint('ARROWS FLY. A D TAIL ROTOR. M FOR MAP', 'RIGHT STICK FLIES. BACK FOR MAP'));
     }
     // tutorial prompts during start-up
     if (this.tutorial === 0 && h.eng[0] > 0.75 && h.eng[1] > 0.75) {
       this.tutorial = 1;
-      this.radio('PRESS 3 TO ENGAGE ROTOR');
+      this.radio(this.hint('PRESS 3 TO ENGAGE ROTOR', 'PRESS Y TO ENGAGE ROTOR'));
     } else if (this.tutorial === 1 && h.rotorEngaged && h.rotor > 0.9) {
       this.tutorial = 2;
-      this.radio('RAISE COLLECTIVE WITH W. SHIFT+W IS FAST');
+      this.radio(this.hint('RAISE COLLECTIVE WITH W. SHIFT+W IS FAST', 'LEFT STICK UP RAISES COLLECTIVE'));
     }
     if (this.tutorial === 3 && h.time - this.liftoffAt > 10) {
       this.tutorial = 4;
@@ -648,12 +701,12 @@ export class Game {
     const team = this.combat.team;
     if (team && !team.scout && !this.teamHailed && team.state === 'ready' && Math.hypot(h.x - team.p[0], h.z - team.p[2]) < 6000) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. G FOR LASER`);
+      this.radio(`${team.callsign}: IN POSITION AT ${this.mission.team!.grid}. ${this.hint('G', 'L3')} FOR LASER`);
     }
     // the scout reminds you once you are airborne
     if (team?.scout && !this.teamHailed && team.scout.mode === 'pad' && !h.onGround && h.agl > 15) {
       this.teamHailed = true;
-      this.radio(`${team.callsign}: SCOUT ON THE PAD. J TO SEND ME FORWARD`);
+      this.radio(`${team.callsign}: SCOUT ON THE PAD. ${this.hint('J', 'R3')} TO SEND ME FORWARD`);
     }
     // objectives
     if (!this.primaryDone && objectiveDone(this.combat, this.mission.primary.group)) {

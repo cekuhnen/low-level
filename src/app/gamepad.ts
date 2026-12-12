@@ -1,0 +1,147 @@
+// Gamepad: the browser's Gamepad API, "standard" layout (Xbox, PlayStation and most pads on a Mac).
+// Buttons are turned into the same key codes the keyboard sends, so every screen and the flight
+// work with a pad without knowing about it. The sticks give analog values for the flight.
+//
+// Pure functions only: input.ts reads the pad and keeps the state.
+
+/** What the buttons mean depends on what is on screen. */
+export type PadMode = 'flight' | 'gameMenu' | 'menu' | 'none';
+
+/** Shaped stick values, -1 to 1, 0 inside the dead zone. */
+export interface PadAxes {
+  /** Right stick: + right. */
+  cyclicX: number;
+  /** Right stick: + forward (stick pushed up, nose down). */
+  cyclicY: number;
+  /** Left stick up and down: + up. */
+  collective: number;
+  /** Left stick left and right: + right pedal. */
+  pedal: number;
+}
+
+export const NO_AXES: PadAxes = { cyclicX: 0, cyclicY: 0, collective: 0, pedal: 0 };
+
+export const DEAD_ZONE = 0.12;
+const CURVE = 1.5;
+/** A trigger, or a stick used as a button, counts as pressed past this. */
+export const PRESS_AT = 0.5;
+
+/** Dead zone, then a gentle curve so small moves are fine; the full range is kept. */
+export function shapeAxis(v: number, dead = DEAD_ZONE, curve = CURVE): number {
+  const a = Math.abs(v);
+  if (!(a > dead)) return 0;
+  const t = Math.min(1, (a - dead) / (1 - dead));
+  return Math.sign(v) * Math.pow(t, curve);
+}
+
+// Standard layout button numbers.
+export const BTN = {
+  A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11,
+  UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15,
+} as const;
+
+/**
+ * Key code each button sends. Codes starting with "Pad" are handled by the game itself:
+ * PadWeapon picks the next weapon, PadY is height hold in the air and start-up or shut-down
+ * on the ground, PadA is a click where the pad pointer is (or Enter when it is hidden).
+ */
+export const PAD_KEYS: Record<Exclude<PadMode, 'none'>, Partial<Record<number, string>>> = {
+  flight: {
+    [BTN.A]: 'KeyC', // chaff
+    [BTN.B]: 'KeyF', // flare
+    [BTN.X]: 'KeyZ', // hover hold
+    [BTN.Y]: 'PadY',
+    [BTN.LB]: 'KeyT', // store target
+    [BTN.RB]: 'PadWeapon',
+    [BTN.LT]: 'Tab', // next target
+    [BTN.RT]: 'Space', // lock / fire
+    [BTN.BACK]: 'KeyM', // sector map
+    [BTN.START]: 'Escape', // pause
+    [BTN.L3]: 'KeyG', // spotter laser
+    [BTN.R3]: 'KeyJ', // scout
+    [BTN.UP]: 'KeyR', // look ahead
+    [BTN.DOWN]: 'KeyN', // centre screen page
+    [BTN.LEFT]: 'KeyQ',
+    [BTN.RIGHT]: 'KeyE',
+  },
+  // the pause card, damage report, after-landing menu and result inside a flight
+  gameMenu: {
+    [BTN.A]: 'PadA',
+    [BTN.B]: 'Escape',
+    [BTN.START]: 'Escape',
+    [BTN.RB]: 'KeyS', // pause card: next page
+    [BTN.UP]: 'ArrowUp',
+    [BTN.DOWN]: 'ArrowDown',
+    [BTN.LEFT]: 'ArrowLeft',
+    [BTN.RIGHT]: 'ArrowRight',
+  },
+  menu: {
+    [BTN.A]: 'PadA',
+    [BTN.B]: 'Escape',
+    [BTN.START]: 'Enter',
+    [BTN.LB]: 'Shift+Tab',
+    [BTN.RB]: 'Tab',
+    [BTN.UP]: 'ArrowUp',
+    [BTN.DOWN]: 'ArrowDown',
+    [BTN.LEFT]: 'ArrowLeft',
+    [BTN.RIGHT]: 'ArrowRight',
+  },
+};
+
+/** Buttons whose key stays held while the button is down (the rest are presses only). */
+export const PAD_HELD = new Set(['Space']);
+
+/** One reading of a pad, reduced to what we use. */
+export interface PadReading {
+  /** Pressed state of each button (triggers past PRESS_AT). */
+  buttons: boolean[];
+  /** Raw axes: left x, left y, right x, right y (y + is down, as the API gives it). */
+  axes: number[];
+}
+
+/** Read a browser Gamepad into a PadReading. */
+export function readPad(p: Pick<Gamepad, 'buttons' | 'axes'>): PadReading {
+  return {
+    buttons: Array.from(p.buttons, (b) => b.pressed || b.value > PRESS_AT),
+    axes: Array.from(p.axes),
+  };
+}
+
+/** Buttons that went down since the last reading. */
+export function pressedSince(prev: boolean[], now: boolean[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < now.length; i++) if (now[i] && !prev[i]) out.push(i);
+  return out;
+}
+
+/** The flight sticks from a reading. */
+export function flightAxes(r: PadReading): PadAxes {
+  const a = (i: number) => r.axes[i] ?? 0;
+  return {
+    pedal: shapeAxis(a(0)),
+    collective: shapeAxis(-a(1)),
+    cyclicX: shapeAxis(a(2)),
+    cyclicY: shapeAxis(-a(3)),
+  };
+}
+
+/** Pedal as taps (for the tap pedal setting): a press each time the stick goes past half way. */
+export function pedalTaps(prev: number, now: number): string[] {
+  const out: string[] = [];
+  if (now <= -PRESS_AT && prev > -PRESS_AT) out.push('KeyA');
+  if (now >= PRESS_AT && prev < PRESS_AT) out.push('KeyD');
+  return out;
+}
+
+/**
+ * Collective lever rate from the stick, lever units per second: the square of the deflection,
+ * so half way is about the keyboard's slow rate and all the way its fast rate.
+ */
+export function collectiveRate(v: number, fast: number): number {
+  return v * Math.abs(v) * fast;
+}
+
+/** Combine a keyboard axis (-1, 0, 1) and a pad axis: a key held wins. */
+export function mixAxis(key: number, pad: number): number {
+  return key !== 0 ? key : pad;
+}

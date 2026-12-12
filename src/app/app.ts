@@ -14,6 +14,8 @@ import type { Mission } from '../sim/mission';
 import { riskFactor } from '../sim/scoring';
 import { generateWorld, setSectorScale, type World } from '../sim/terrain';
 import { Game, type FlightReport } from './game';
+import type { PadMode } from './gamepad';
+import { drawPadPointer } from '../ui/widgets';
 import { DebriefScreen, SummaryScreen } from './careerScreens';
 import { ArmingScreen, BriefingScreen, ChecklistScreen, RosterScreen, TitleScreen, TransitScreen } from './menus';
 import { createCombat } from '../sim/combat';
@@ -40,6 +42,8 @@ function buildWorld(s: Settings): World {
 export interface Screen {
   update(dt: number): void;
   render(): void;
+  /** What the pad's buttons mean on this screen; menus when left out. */
+  padMode?(): PadMode;
 }
 
 /** Shared services handed to every screen. */
@@ -153,8 +157,12 @@ export class App {
     const frame = (t: number) => {
       const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 0;
       this.last = t;
+      const input = this.ctx.input;
+      input.poll(this.screen.padMode?.() ?? 'menu', dt);
       this.screen.update(dt);
+      input.padConnected = null; // only a flight says so, and only when it happens in the flight
       this.screen.render();
+      if (input.padPointer && input.mouse) drawPadPointer(this.ctx.display.gfx, input.mouse[0], input.mouse[1]);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);

@@ -154,3 +154,12 @@ export function radioStack(g: Gfx, hits: Hits, x: number, y: number, w: number, 
   });
   return options.length * rowH;
 }
+
+/** The pad's pointer in menus: a small white arrow with a black edge, tip at (x, y). */
+export function drawPadPointer(g: Gfx, x: number, y: number) {
+  const pts: [number, number][] = [[x, y], [x, y + 9], [x + 2.5, y + 6.5], [x + 4.5, y + 10], [x + 6, y + 9.2], [x + 4, y + 5.8], [x + 7, y + 5.8]];
+  const out: [number, number][] = pts.map(([px, py]) => [px, py]);
+  g.poly(out, '#000000');
+  g.polyline([...out, out[0]], '#000000', 1.6);
+  g.poly(pts.map(([px, py]) => [px + (px - x) * -0.12 + 0.6, py + (py - y) * -0.12 + 0.9]), '#ffffff');
+}

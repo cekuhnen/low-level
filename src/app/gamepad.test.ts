@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { BTN, collectiveRate, DEAD_ZONE, flightAxes, mixAxis, pedalTaps, pressedSince, shapeAxis } from './gamepad';
+import { Input } from './input';
+
+/** A fake standard pad: buttons by number, four axes. */
+function pad(pressed: number[] = [], axes = [0, 0, 0, 0], index = 0): Gamepad {
+  return {
+    index, id: 'Test Pad (STANDARD GAMEPAD Vendor: 0000)', connected: true, mapping: 'standard', axes,
+    buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0, touched: false })),
+  } as unknown as Gamepad;
+}
+
+function input() {
+  return new Input(new EventTarget() as unknown as Window, new EventTarget() as unknown as HTMLElement, (x, y) => [x, y]);
+}
+
+describe('stick shaping', () => {
+  it('is 0 inside the dead zone and keeps the full range', () => {
+    expect(shapeAxis(DEAD_ZONE * 0.9)).toBe(0);
+    expect(shapeAxis(-0.05)).toBe(0);
+    expect(shapeAxis(1)).toBeCloseTo(1);
+    expect(shapeAxis(-1)).toBeCloseTo(-1);
+    expect(shapeAxis(NaN)).toBe(0);
+  });
+  it('is gentle near the centre and grows steadily', () => {
+    const half = shapeAxis(0.5);
+    expect(half).toBeGreaterThan(0.1);
+    expect(half).toBeLessThan(0.4);
+    expect(shapeAxis(0.7)).toBeGreaterThan(half);
+    expect(shapeAxis(-0.5)).toBeCloseTo(-half);
+  });
+  it('maps sticks to the flight: up is up and forward', () => {
+    const a = flightAxes({ buttons: [], axes: [1, -1, -1, -1] });
+    expect(a.pedal).toBeCloseTo(1);
+    expect(a.collective).toBeCloseTo(1);
+    expect(a.cyclicX).toBeCloseTo(-1);
+    expect(a.cyclicY).toBeCloseTo(1);
+  });
+});
+
+describe('pad helpers', () => {
+  it('finds new presses only', () => {
+    expect(pressedSince([true, false, false], [true, true, false])).toEqual([1]);
+    expect(pressedSince([], [false, true])).toEqual([1]);
+  });
+  it('taps the pedal once per push past half way', () => {
+    expect(pedalTaps(0, 0.6)).toEqual(['KeyD']);
+    expect(pedalTaps(0.6, 0.9)).toEqual([]);
+    expect(pedalTaps(0.2, -0.7)).toEqual(['KeyA']);
+  });
+  it('moves the lever slow half way and fast all the way', () => {
+    expect(collectiveRate(1, 0.25)).toBeCloseTo(0.25);
+    expect(collectiveRate(-0.5, 0.25)).toBeCloseTo(-0.0625);
+  });
+  it('lets a held key win over the stick', () => {
+    expect(mixAxis(0, 0.4)).toBe(0.4);
+    expect(mixAxis(-1, 0.4)).toBe(-1);
+  });
+});
+
+describe('Input with a pad', () => {
+  it('waits for a button before taking a pad, and says so once', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([], [0, 0, 1, 0])]);
+    expect(i.axes.cyclicX).toBe(0);
+    expect(i.padConnected).toBeNull();
+    i.poll('flight', 1 / 60, [pad([BTN.A])]);
+    expect(i.padConnected).toBe('Test Pad');
+    expect(i.padActive).toBe(true);
+  });
+
+  it('turns buttons into the flight keys, with the trigger held as Space', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.X])]);
+    i.takeKeys();
+    i.poll('flight', 1 / 60, [pad([BTN.RT, BTN.LB], [0, -1, 0.5, 0])]);
+    expect(i.takePressed().sort()).toEqual(['KeyT', 'Space']);
+    expect(i.held('Space')).toBe(true);
+    expect(i.axes.collective).toBeCloseTo(1);
+    expect(i.axes.cyclicX).toBeGreaterThan(0);
+    i.poll('flight', 1 / 60, [pad([BTN.RT, BTN.LB])]);
+    expect(i.takePressed()).toEqual([]);
+    i.poll('flight', 1 / 60, [pad()]);
+    expect(i.held('Space')).toBe(false);
+  });
+
+  it('in menus moves a pointer and A clicks where it is', () => {
+    const i = input();
+    i.poll('menu', 1 / 60, [pad([BTN.A])]);
+    expect(i.takePressed()).toEqual(['Enter']); // no pointer yet: A is Enter
+    i.poll('menu', 0.5, [pad([], [1, 0, 0, 0])]);
+    expect(i.padPointer).toBe(true);
+    expect(i.mouse![0]).toBeGreaterThan(160);
+    i.poll('menu', 1 / 60, [pad([BTN.A])]);
+    expect(i.takePressed()).toEqual([]);
+    expect(i.takeClicks()).toHaveLength(1);
+    expect(i.axes.collective).toBe(0);
+  });
+
+  it('sends Shift+Tab and nothing while typing', () => {
+    const i = input();
+    i.poll('menu', 1 / 60, [pad([BTN.LB])]);
+    expect(i.takeKeys()).toEqual([{ code: 'Tab', char: null, shift: true }]);
+    i.poll('none', 1 / 60, [pad([BTN.B])]);
+    expect(i.takeKeys()).toEqual([]);
+  });
+
+  it('lets go when the pad is unplugged', () => {
+    const i = input();
+    i.poll('flight', 1 / 60, [pad([BTN.RT], [0, 0, 1, 0])]);
+    expect(i.held('Space')).toBe(true);
+    i.poll('flight', 1 / 60, []);
+    expect(i.held('Space')).toBe(false);
+    expect(i.axes.cyclicX).toBe(0);
+  });
+});

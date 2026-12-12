@@ -65,7 +65,23 @@ const KEY_PAGES: { title: string; keys: [string, string][] }[] = [
     ['J', 'SCOUT: GO FORWARD / MOVE'],
     ['< >  HOVER', 'SIDESTEP (REALISTIC FLIGHT)'],
   ] },
+  { title: 'CONTROLLER', keys: [
+    ['R STICK', 'CYCLIC: PITCH AND ROLL'],
+    ['L STICK', 'COLLECTIVE, TAIL ROTOR'],
+    ['RT   LT', 'LOCK / FIRE    NEXT TARGET'],
+    ['RB   LB', 'NEXT WEAPON   STORE TARGET'],
+    ['A    B', 'CHAFF          FLARE'],
+    ['X', 'HOVER HOLD'],
+    ['Y', 'HEIGHT HOLD (GROUND: START-UP)'],
+    ['L3   R3', 'SPOTTER LASER   SCOUT'],
+    ['D-PAD', 'LOOK L / AHEAD / R, DOWN: PAGE'],
+    ['BACK', 'SECTOR MAP'],
+    ['START', 'PAUSE (RB: NEXT PAGE)'],
+    ['MENUS', 'STICK POINTS, A PICKS, B BACK'],
+  ] },
 ];
+/** The controller page of the pause card, shown first when the pad is in use. */
+export const PAD_PAGE = KEY_PAGES.length - 1;
 /** Pages in all: the key pages and the spotters page. */
 export const PAUSE_PAGES = KEY_PAGES.length + 1;
 /** The card ends here, clear of the bottom of the screen. */
